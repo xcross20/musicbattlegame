@@ -14,7 +14,7 @@ yt = YTMusic()
 
 API_KEY = os.environ.get("OPENAI_API_KEY") or os.environ.get("AI_INTEGRATIONS_OPENAI_API_KEY")
 BASE_URL = os.environ.get("OPENAI_BASE_URL") or os.environ.get("AI_INTEGRATIONS_OPENAI_BASE_URL")
-MODEL = os.environ.get("OPENAI_MODEL", "gpt-5-mini")
+MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 
 openai_client = None
 if API_KEY:
@@ -150,9 +150,13 @@ reason is one or two sentences.
                 {"role": "user", "content": user_prompt},
             ],
             response_format={"type": "json_object"},
-            max_completion_tokens=600,
+            max_completion_tokens=2500,
         )
         result_text = response.choices[0].message.content or "{}"
+        finish_reason = response.choices[0].finish_reason
+        print(f"AI Judge finish={finish_reason} bytes={len(result_text)}")
+        if not result_text.strip() or result_text.strip() == "{}":
+            return jsonify({"error": "AI judge returned an empty verdict. Try again."}), 502
         result = json.loads(result_text)
 
         winner = result.get("winner")
