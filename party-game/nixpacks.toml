@@ -1,11 +1,1 @@
-[phases.setup]
-nixPkgs = ["nodejs_20", "python312", "python312Packages.pip", "python312Packages.setuptools", "python312Packages.wheel"]
-
-[phases.install]
-cmds = ["npm ci", "pip3 install -r requirements.txt"]
-
-[phases.build]
-cmds = ["npm run build"]
-
-[start]
-cmd = "gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 server.app:app"
+# Dockerfile is the production builder. This file is unused when a Dockerfile is present.
