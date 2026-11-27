@@ -4,7 +4,6 @@ import PromptScreen from './components/PromptScreen'
 import PickScreen from './components/PickScreen'
 import RevealScreen from './components/RevealScreen'
 import WinnerScreen from './components/WinnerScreen'
-import { drawPrompt } from './data/prompts'
 import type {
   JudgeMode,
   LifelineFlags,
@@ -25,6 +24,7 @@ export interface GameState {
   defenseEnabled: boolean
   round: number
   prompt: Prompt
+  promptSelected: boolean
   usedPromptIds: string[]
   picks: Record<PlayerKey, SongPick | null>
   locked: Record<PlayerKey, boolean>
@@ -32,6 +32,12 @@ export interface GameState {
   doubled: Record<PlayerKey, boolean>
   roundWinner: RoundWinner | null
   champion: PlayerKey | null
+}
+
+const PLACEHOLDER_PROMPT: Prompt = {
+  id: 'none',
+  text: 'Pick a category',
+  kind: 'mood',
 }
 
 const emptyLifelines: LifelineFlags = {
@@ -48,7 +54,8 @@ const initialState: GameState = {
   targetPoints: 2,
   defenseEnabled: true,
   round: 1,
-  prompt: drawPrompt([]),
+  prompt: PLACEHOLDER_PROMPT,
+  promptSelected: false,
   usedPromptIds: [],
   picks: { p1: null, p2: null },
   locked: { p1: false, p2: false },
@@ -68,7 +75,6 @@ export default function App() {
     targetPoints: number
     defenseEnabled: boolean
   }) => {
-    const prompt = drawPrompt([])
     setState({
       ...initialState,
       phase: 'prompt',
@@ -77,19 +83,49 @@ export default function App() {
       judgeMode: config.judgeMode,
       targetPoints: config.targetPoints,
       defenseEnabled: config.defenseEnabled,
+      prompt: PLACEHOLDER_PROMPT,
+      promptSelected: false,
+    })
+  }
+
+  const selectPrompt = (prompt: Prompt) => {
+    setState(s => ({
+      ...s,
       prompt,
-      usedPromptIds: [prompt.id],
-    })
+      promptSelected: true,
+      usedPromptIds: s.usedPromptIds.includes(prompt.id)
+        ? s.usedPromptIds
+        : [...s.usedPromptIds, prompt.id],
+    }))
   }
 
-  const rerollPrompt = () => {
+  const startPicking = () =>
+    setState(s => (s.promptSelected ? { ...s, phase: 'pick' } : s))
+
+  const jumpTo = (phase: Phase) => {
     setState(s => {
-      const prompt = drawPrompt(s.usedPromptIds)
-      return { ...s, prompt, usedPromptIds: [...s.usedPromptIds, prompt.id] }
+      if (phase === s.phase) return s
+      if (phase === 'setup') return { ...s, phase: 'setup' }
+      if (phase === 'prompt') {
+        return {
+          ...s,
+          phase: 'prompt',
+          picks: { p1: null, p2: null },
+          locked: { p1: false, p2: false },
+        }
+      }
+      if (phase === 'pick') {
+        if (!s.promptSelected) return s
+        return { ...s, phase: 'pick', picks: { p1: null, p2: null } }
+      }
+      if (phase === 'reveal') {
+        if (!s.picks.p1 && !s.picks.p2) return s
+        return { ...s, phase: 'reveal' }
+      }
+      if (phase === 'winner' && s.roundWinner == null) return s
+      return { ...s, phase }
     })
   }
-
-  const startPicking = () => setState(s => ({ ...s, phase: 'pick' }))
 
   const startReveal = useCallback((picks: Record<PlayerKey, SongPick | null>) => {
     setState(s => ({ ...s, phase: 'reveal', picks }))
@@ -115,21 +151,18 @@ export default function App() {
   }
 
   const nextRound = () => {
-    setState(s => {
-      const prompt = drawPrompt(s.usedPromptIds)
-      return {
-        ...s,
-        phase: 'prompt',
-        round: s.round + 1,
-        prompt,
-        usedPromptIds: [...s.usedPromptIds, prompt.id],
-        picks: { p1: null, p2: null },
-        locked: { p1: false, p2: false },
-        doubled: { p1: false, p2: false },
-        roundWinner: null,
-        champion: null,
-      }
-    })
+    setState(s => ({
+      ...s,
+      phase: 'prompt',
+      round: s.round + 1,
+      prompt: PLACEHOLDER_PROMPT,
+      promptSelected: false,
+      picks: { p1: null, p2: null },
+      locked: { p1: false, p2: false },
+      doubled: { p1: false, p2: false },
+      roundWinner: null,
+      champion: null,
+    }))
   }
 
   const playAgain = () => setState({ ...initialState, phase: 'setup' })
@@ -137,26 +170,39 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0f0a1e] text-white">
       {state.phase === 'setup' && (
-        <SetupScreen onStart={startGame} />
+        <SetupScreen
+          onStart={startGame}
+          initial={{
+            player1Name: state.player1.name === 'Player 1' ? '' : state.player1.name,
+            player2Name: state.player2.name === 'Player 2' ? '' : state.player2.name,
+            judgeMode: state.judgeMode,
+            targetPoints: state.targetPoints,
+            defenseEnabled: state.defenseEnabled,
+          }}
+        />
       )}
       {state.phase === 'prompt' && (
         <PromptScreen
           state={state}
-          onReroll={rerollPrompt}
+          onSelect={selectPrompt}
           onStartPicking={startPicking}
+          onJump={jumpTo}
         />
       )}
       {state.phase === 'pick' && (
         <PickScreen
+          key={`${state.round}-${state.prompt.id}`}
           state={state}
           setState={setState}
           onLocked={startReveal}
+          onJump={jumpTo}
         />
       )}
       {state.phase === 'reveal' && (
         <RevealScreen
           state={state}
           onAward={awardRound}
+          onJump={jumpTo}
         />
       )}
       {state.phase === 'winner' && (
@@ -164,6 +210,7 @@ export default function App() {
           state={state}
           onNextRound={nextRound}
           onPlayAgain={playAgain}
+          onJump={jumpTo}
         />
       )}
     </div>
@@ -173,6 +220,7 @@ export default function App() {
 /* ─── Setup ─────────────────────────────────────────────────────── */
 function SetupScreen({
   onStart,
+  initial,
 }: {
   onStart: (config: {
     player1Name: string
@@ -181,12 +229,19 @@ function SetupScreen({
     targetPoints: number
     defenseEnabled: boolean
   }) => void
+  initial?: {
+    player1Name: string
+    player2Name: string
+    judgeMode: JudgeMode
+    targetPoints: number
+    defenseEnabled: boolean
+  }
 }) {
-  const [player1Name, setPlayer1Name] = useState('')
-  const [player2Name, setPlayer2Name] = useState('')
-  const [judgeMode, setJudgeMode] = useState<JudgeMode>('ai')
-  const [targetPoints, setTargetPoints] = useState(2)
-  const [defenseEnabled, setDefenseEnabled] = useState(true)
+  const [player1Name, setPlayer1Name] = useState(initial?.player1Name ?? '')
+  const [player2Name, setPlayer2Name] = useState(initial?.player2Name ?? '')
+  const [judgeMode, setJudgeMode] = useState<JudgeMode>(initial?.judgeMode ?? 'ai')
+  const [targetPoints, setTargetPoints] = useState(initial?.targetPoints ?? 2)
+  const [defenseEnabled, setDefenseEnabled] = useState(initial?.defenseEnabled ?? true)
 
   const ready = player1Name.trim().length > 0 && player2Name.trim().length > 0
 

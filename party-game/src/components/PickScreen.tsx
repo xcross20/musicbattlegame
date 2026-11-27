@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
 import Countdown from './Countdown'
+import GameNav from './GameNav'
 import { searchSongs, type SongResult } from '../lib/api'
 import type { GameState } from '../App'
-import type { PlayerKey, SongPick } from '../types'
+import type { Phase, PlayerKey, SongPick } from '../types'
 import { PICK_SECONDS, TIME_OUT_BONUS } from '../types'
 
 interface PanelState {
@@ -59,11 +60,15 @@ export default function PickScreen({
   state,
   setState,
   onLocked,
+  onJump,
 }: {
   state: GameState
   setState: React.Dispatch<React.SetStateAction<GameState>>
   onLocked: (picks: Record<PlayerKey, SongPick | null>) => void
+  onJump: (phase: Phase) => void
 }) {
+  const [turn, setTurn] = useState<PlayerKey>('p1')
+  const [stage, setStage] = useState<'handoff' | 'picking'>('handoff')
   const [panels, setPanels] = useState<Record<PlayerKey, PanelState>>({
     p1: blankPanel(),
     p2: blankPanel(),
@@ -73,18 +78,16 @@ export default function PickScreen({
 
   const panelsRef = useRef(panels)
   panelsRef.current = panels
+  const turnRef = useRef(turn)
+  turnRef.current = turn
 
-  /* ─── Search ─────────────────────────────────────────────────── */
-  const requestRef = useRef<Record<PlayerKey, AbortController | null>>({ p1: null, p2: null })
-  const timerRef = useRef<Record<PlayerKey, ReturnType<typeof setTimeout> | null>>({
-    p1: null,
-    p2: null,
-  })
-  const suggestionsRef = useRef<Record<PlayerKey, HTMLDivElement | null>>({ p1: null, p2: null })
+  const requestRef = useRef<AbortController | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const suggestionsRef = useRef<HTMLDivElement | null>(null)
 
   const runSearch = useCallback((key: PlayerKey, query: string) => {
-    if (timerRef.current[key]) clearTimeout(timerRef.current[key])
-    timerRef.current[key] = setTimeout(async () => {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(async () => {
       if (!query.trim()) {
         setPanels(p => ({
           ...p,
@@ -92,9 +95,9 @@ export default function PickScreen({
         }))
         return
       }
-      requestRef.current[key]?.abort()
+      requestRef.current?.abort()
       const controller = new AbortController()
-      requestRef.current[key] = controller
+      requestRef.current = controller
       setPanels(p => ({ ...p, [key]: { ...p[key], searching: true } }))
       try {
         const results = await searchSongs(query, controller.signal)
@@ -117,21 +120,20 @@ export default function PickScreen({
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      ;(['p1', 'p2'] as PlayerKey[]).forEach(key => {
-        const node = suggestionsRef.current[key]
-        if (node && !node.contains(e.target as Node)) {
-          setPanels(p => ({
-            ...p,
-            [key]: { ...p[key], showSuggestions: false },
-          }))
-        }
-      })
+      const node = suggestionsRef.current
+      if (node && !node.contains(e.target as Node)) {
+        setPanels(p => ({
+          ...p,
+          [turnRef.current]: { ...p[turnRef.current], showSuggestions: false },
+        }))
+      }
     }
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
-  const handleInput = (key: PlayerKey, value: string) => {
+  const handleInput = (value: string) => {
+    const key = turn
     setPanels(p => ({
       ...p,
       [key]: { ...p[key], query: value, selected: null },
@@ -139,7 +141,8 @@ export default function PickScreen({
     runSearch(key, value)
   }
 
-  const chooseSuggestion = (key: PlayerKey, song: SongResult) => {
+  const chooseSuggestion = (song: SongResult) => {
+    const key = turn
     setPanels(p => ({
       ...p,
       [key]: {
@@ -153,23 +156,30 @@ export default function PickScreen({
     }))
   }
 
-  /* ─── Locking ────────────────────────────────────────────────── */
-  const lockPlayer = (key: PlayerKey) => {
+  const finishTurn = (key: PlayerKey) => {
     setLocked(l => ({ ...l, [key]: true }))
     setPanels(p => ({ ...p, [key]: { ...p[key], showSuggestions: false } }))
+    if (key === 'p1') {
+      setTurn('p2')
+      setStage('handoff')
+    } else {
+      onLocked({
+        p1: toPick(panelsRef.current.p1),
+        p2: toPick(panelsRef.current.p2),
+      })
+    }
   }
 
-  useEffect(() => {
-    if (locked.p1 && locked.p2) {
-      onLocked({ p1: toPick(panelsRef.current.p1), p2: toPick(panelsRef.current.p2) })
-    }
-  }, [locked.p1, locked.p2, onLocked])
+  const startTurn = () => {
+    setStage('picking')
+    setDeadline(Date.now() + PICK_SECONDS * 1000)
+  }
 
   const handleTimeUp = () => {
-    setLocked({ p1: true, p2: true })
+    if (stage !== 'picking' || locked[turn]) return
+    finishTurn(turn)
   }
 
-  /* ─── Lifelines ──────────────────────────────────────────────── */
   const useLifeline = (key: 'timeOut' | 'songSwap' | 'doubleDown', player: PlayerKey) => {
     if (!state.lifelines[key][player]) return false
     setState(s => {
@@ -189,237 +199,195 @@ export default function PickScreen({
     return true
   }
 
-  const handleTimeOut = (player: PlayerKey) => {
-    if (!useLifeline('timeOut', player)) return
+  const handleTimeOut = () => {
+    if (!useLifeline('timeOut', turn)) return
     setDeadline(d => d + TIME_OUT_BONUS * 1000)
   }
 
-  const handleSongSwap = (player: PlayerKey) => {
-    if (!useLifeline('songSwap', player)) return
-    setPanels(p => ({ ...p, [player]: blankPanel() }))
-    setLocked(l => ({ ...l, [player]: false }))
+  const handleSongSwap = () => {
+    if (!useLifeline('songSwap', turn)) return
+    setPanels(p => ({ ...p, [turn]: blankPanel() }))
   }
 
-  const handleDoubleDown = (player: PlayerKey) => {
-    useLifeline('doubleDown', player)
+  const handleDoubleDown = () => {
+    useLifeline('doubleDown', turn)
   }
 
-  return (
-    <div className="relative min-h-screen flex flex-col items-center p-4 sm:p-6">
-      <SceneBackground />
-
-      <div className="relative z-10 w-full max-w-3xl flex flex-col gap-4">
-        {/* Prompt strip */}
-        <div className="glass-card px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-[0.2em] text-white/30 mb-1">
-              Prompt · Round {state.round}
-            </div>
-            <div className="font-display text-base sm:text-lg font-bold text-white truncate">
-              {state.prompt.text}
-            </div>
-          </div>
-          <Countdown deadline={deadline} onEnd={handleTimeUp} label="Pick" />
-        </div>
-
-        {/* Two players, picking at the same time */}
-        <div className="grid grid-cols-2 gap-3 sm:gap-4">
-          {(['p1', 'p2'] as PlayerKey[]).map(key => (
-            <PlayerPanel
-              key={key}
-              playerKey={key}
-              name={key === 'p1' ? state.player1.name : state.player2.name}
-              panel={panels[key]}
-              locked={locked[key]}
-              doubled={state.doubled[key]}
-              lifelines={state.lifelines}
-              onInput={v => handleInput(key, v)}
-              onChoose={song => chooseSuggestion(key, song)}
-              onLock={() => lockPlayer(key)}
-              onLifeline={which => {
-                if (which === 'timeOut') handleTimeOut(key)
-                else if (which === 'songSwap') handleSongSwap(key)
-                else handleDoubleDown(key)
-              }}
-              suggestionsRef={el => {
-                suggestionsRef.current[key] = el
-              }}
-            />
-          ))}
-        </div>
-
-        <div className="text-center text-[11px] text-white/30">
-          Picks hide when locked. The reveal comes after the timer.
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/* ═════════════════════════════════════════════════════════════════ */
-function PlayerPanel({
-  playerKey,
-  name,
-  panel,
-  locked,
-  doubled,
-  lifelines,
-  onInput,
-  onChoose,
-  onLock,
-  onLifeline,
-  suggestionsRef,
-}: {
-  playerKey: PlayerKey
-  name: string
-  panel: PanelState
-  locked: boolean
-  doubled: boolean
-  lifelines: GameState['lifelines']
-  onInput: (value: string) => void
-  onChoose: (song: SongResult) => void
-  onLock: () => void
-  onLifeline: (which: 'timeOut' | 'songSwap' | 'doubleDown') => void
-  suggestionsRef: (el: HTMLDivElement | null) => void
-}) {
-  const accent = ACCENTS[playerKey]
+  const playerName = turn === 'p1' ? state.player1.name : state.player2.name
+  const otherName = turn === 'p1' ? state.player2.name : state.player1.name
+  const accent = ACCENTS[turn]
+  const panel = panels[turn]
   const hasPick = !!(panel.selected || panel.query.trim())
   const pickTitle = panel.selected ? panel.selected.title : panel.query.trim() || 'Nothing picked yet'
   const pickArtist = panel.selected?.artist || ''
 
   return (
-    <div className={`glass-card p-3 sm:p-5 flex flex-col gap-3 ${locked ? 'ring-glow-purple' : ''}`}>
-      {/* Name + number */}
-      <div className="flex items-center gap-2">
-        <div
-          className={`w-6 h-6 rounded-full ${accent.soft} ${accent.ring} border flex items-center justify-center shrink-0`}
-        >
-          <span className={`text-[10px] font-bold ${accent.text}`}>
-            {playerKey === 'p1' ? '1' : '2'}
-          </span>
-        </div>
-        <div className="min-w-0">
-          <div className={`text-sm font-bold ${accent.text} truncate`}>{name}</div>
-          <div className="text-[9px] uppercase tracking-[0.15em] text-white/30">
-            {locked ? 'Locked in' : 'Picking'}
+    <div className="relative min-h-screen flex flex-col">
+      <SceneBackground />
+      <GameNav
+        phase="pick"
+        onBack={() => onJump('prompt')}
+        onJump={onJump}
+        p1Name={state.player1.name}
+        p2Name={state.player2.name}
+        p1Points={state.player1.points}
+        p2Points={state.player2.points}
+        round={state.round}
+      />
+
+      <div className="relative z-10 flex-1 flex flex-col items-center p-4 sm:p-6">
+        <div className="w-full max-w-md flex flex-col gap-4">
+          <div className="glass-card px-4 sm:px-5 py-3">
+            <div className="text-[10px] uppercase tracking-[0.2em] text-white/30 mb-1">
+              {state.prompt.kind} · Round {state.round}
+            </div>
+            <div className="font-display text-lg font-bold text-white">{state.prompt.text}</div>
           </div>
-        </div>
-      </div>
 
-      {doubled && (
-        <div className="rounded-lg px-2 py-1.5 bg-amber-500/10 border border-amber-400/25 text-[10px] font-semibold text-amber-300 text-center">
-          DOUBLE DOWN · 2 points if you win
-        </div>
-      )}
-
-      {/* Search */}
-      <div className="relative" ref={suggestionsRef}>
-        <input
-          type="text"
-          value={panel.query}
-          onChange={e => onInput(e.target.value)}
-          disabled={locked}
-          placeholder={locked ? 'Locked' : 'Search a song...'}
-          className="w-full px-3 py-2.5 glass-input text-white placeholder-white/25 text-sm disabled:opacity-60"
-        />
-        {panel.searching && (
-          <div className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 border-2 border-purple-400/40 border-t-purple-400 rounded-full animate-spin" />
-        )}
-
-        {panel.showSuggestions && panel.suggestions.length > 0 && (
-          <div className="absolute z-50 w-full mt-1 rounded-xl overflow-hidden border border-white/[0.08] bg-gray-900/95 backdrop-blur-xl shadow-2xl max-h-56 overflow-y-auto">
-            {panel.suggestions.map((song, idx) => (
-              <button
-                key={`${song.videoId}-${idx}`}
-                onClick={() => onChoose(song)}
-                className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/[0.06] transition-colors border-b border-white/[0.04] last:border-b-0"
+          {stage === 'handoff' && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="glass-card-elevated p-8 text-center"
+            >
+              <div
+                className={`mx-auto mb-4 w-14 h-14 rounded-full ${accent.soft} ${accent.ring} border flex items-center justify-center`}
               >
-                {song.thumbnail && (
-                  <img src={song.thumbnail} alt="" className="w-7 h-7 rounded object-cover flex-shrink-0" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs text-white/90 truncate">{song.title}</div>
-                  {song.artist && (
-                    <div className="text-[10px] text-white/40 truncate">{song.artist}</div>
-                  )}
-                </div>
+                <span className={`text-lg font-bold ${accent.text}`}>{turn === 'p1' ? '1' : '2'}</span>
+              </div>
+              <div className="text-[11px] uppercase tracking-[0.22em] text-white/35 mb-2">
+                Pass the phone
+              </div>
+              <h2 className={`font-display text-3xl font-bold mb-3 ${accent.text}`}>{playerName}</h2>
+              <p className="text-sm text-white/50 mb-2">
+                {turn === 'p1'
+                  ? `${otherName} looks away. You get 30 seconds.`
+                  : `${otherName} is locked in. Do not peek. You get 30 seconds.`}
+              </p>
+              <p className="text-xs text-white/30 mb-6">Picks stay hidden until both players are done.</p>
+              <button
+                onClick={startTurn}
+                className={`glass-btn w-full py-4 text-lg bg-gradient-to-r ${accent.gradient} text-white shadow-glow-purple`}
+              >
+                I&apos;m ready — start my 30s
               </button>
-            ))}
-          </div>
-        )}
-      </div>
+            </motion.div>
+          )}
 
-      {/* Pick preview */}
-      <div
-        className={`rounded-xl p-3 min-h-[64px] border ${
-          locked
-            ? 'bg-white/[0.02] border-white/[0.06]'
-            : hasPick
-              ? `${accent.soft} ${accent.ring}`
-              : 'bg-white/[0.02] border-white/[0.06]'
-        }`}
-      >
-        {locked ? (
-          <div className="flex items-center gap-2">
-            <span className="text-base">🔒</span>
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-white/60">Pick locked</div>
-              <div className="text-[10px] text-white/30 truncate">Hidden until the reveal</div>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="text-[9px] uppercase tracking-[0.15em] text-white/30 mb-1">Your pick</div>
-            <div className="text-xs sm:text-sm font-semibold text-white/90 break-words leading-tight">
-              {pickTitle}
-            </div>
-            {pickArtist && <div className="text-[11px] text-white/45 truncate mt-0.5">{pickArtist}</div>}
-          </>
-        )}
-      </div>
+          {stage === 'picking' && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="glass-card-elevated p-5 sm:p-6 flex flex-col gap-4"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className={`w-7 h-7 rounded-full ${accent.soft} ${accent.ring} border flex items-center justify-center shrink-0`}
+                  >
+                    <span className={`text-[11px] font-bold ${accent.text}`}>
+                      {turn === 'p1' ? '1' : '2'}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <div className={`text-sm font-bold ${accent.text} truncate`}>{playerName}</div>
+                    <div className="text-[9px] uppercase tracking-[0.15em] text-white/30">
+                      Your pick · hidden from {otherName}
+                    </div>
+                  </div>
+                </div>
+                <Countdown deadline={deadline} onEnd={handleTimeUp} label="Your 30s" />
+              </div>
 
-      {/* Lock button */}
-      {!locked ? (
-        <motion.button
-          whileTap={{ scale: 0.97 }}
-          onClick={onLock}
-          disabled={!hasPick}
-          className={`glass-btn w-full py-3 text-sm bg-gradient-to-r ${accent.gradient} text-white disabled:from-gray-700 disabled:to-gray-700 disabled:shadow-none`}
-        >
-          🔒 Lock In
-        </motion.button>
-      ) : (
-        <div className="w-full py-3 rounded-xl text-center text-xs font-semibold text-white/40 bg-white/[0.03] border border-white/[0.06]">
-          Waiting for {playerKey === 'p1' ? 'Player 2' : 'Player 1'}…
+              {state.doubled[turn] && (
+                <div className="rounded-lg px-2 py-1.5 bg-amber-500/10 border border-amber-400/25 text-[10px] font-semibold text-amber-300 text-center">
+                  DOUBLE DOWN · 2 points if you win
+                </div>
+              )}
+
+              <div className="relative" ref={suggestionsRef}>
+                <input
+                  type="text"
+                  value={panel.query}
+                  onChange={e => handleInput(e.target.value)}
+                  placeholder="Search a song..."
+                  autoFocus
+                  className="w-full px-3 py-3 glass-input text-white placeholder-white/25 text-sm"
+                />
+                {panel.searching && (
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 border-2 border-purple-400/40 border-t-purple-400 rounded-full animate-spin" />
+                )}
+                {panel.showSuggestions && panel.suggestions.length > 0 && (
+                  <div className="absolute z-50 w-full mt-1 rounded-xl overflow-hidden border border-white/[0.08] bg-gray-900/95 backdrop-blur-xl shadow-2xl max-h-56 overflow-y-auto">
+                    {panel.suggestions.map((song, idx) => (
+                      <button
+                        key={`${song.videoId}-${idx}`}
+                        onClick={() => chooseSuggestion(song)}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/[0.06] transition-colors border-b border-white/[0.04] last:border-b-0"
+                      >
+                        {song.thumbnail && (
+                          <img
+                            src={song.thumbnail}
+                            alt=""
+                            className="w-7 h-7 rounded object-cover flex-shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs text-white/90 truncate">{song.title}</div>
+                          {song.artist && (
+                            <div className="text-[10px] text-white/40 truncate">{song.artist}</div>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className={`rounded-xl p-3 min-h-[64px] border ${hasPick ? `${accent.soft} ${accent.ring}` : 'bg-white/[0.02] border-white/[0.06]'}`}>
+                <div className="text-[9px] uppercase tracking-[0.15em] text-white/30 mb-1">Your pick</div>
+                <div className="text-sm font-semibold text-white/90 break-words leading-tight">{pickTitle}</div>
+                {pickArtist && <div className="text-[11px] text-white/45 truncate mt-0.5">{pickArtist}</div>}
+              </div>
+
+              <motion.button
+                whileTap={{ scale: 0.97 }}
+                onClick={() => finishTurn(turn)}
+                disabled={!hasPick}
+                className={`glass-btn w-full py-4 text-base bg-gradient-to-r ${accent.gradient} text-white disabled:from-gray-700 disabled:to-gray-700 disabled:shadow-none`}
+              >
+                🔒 Lock In
+              </motion.button>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <LifelineBtn
+                  label="Time Out"
+                  hint="+15s"
+                  available={state.lifelines.timeOut[turn]}
+                  used={!state.lifelines.timeOut[turn]}
+                  onClick={handleTimeOut}
+                  accentClass="bg-teal-500/10 border border-teal-500/20 text-teal-300"
+                />
+                <LifelineBtn
+                  label="Swap"
+                  hint="re-pick"
+                  available={state.lifelines.songSwap[turn] && hasPick}
+                  used={!state.lifelines.songSwap[turn]}
+                  onClick={handleSongSwap}
+                  accentClass="bg-orange-500/10 border border-orange-500/20 text-orange-300"
+                />
+                <LifelineBtn
+                  label="Double"
+                  hint="2 pts"
+                  available={state.lifelines.doubleDown[turn]}
+                  used={!state.lifelines.doubleDown[turn]}
+                  onClick={handleDoubleDown}
+                  accentClass="bg-amber-500/10 border border-amber-500/20 text-amber-300"
+                />
+              </div>
+            </motion.div>
+          )}
         </div>
-      )}
-
-      {/* Lifelines */}
-      <div className="grid grid-cols-3 gap-1.5">
-        <LifelineBtn
-          label="Time Out"
-          hint="+15s"
-          available={lifelines.timeOut[playerKey]}
-          used={!lifelines.timeOut[playerKey]}
-          onClick={() => onLifeline('timeOut')}
-          accentClass="bg-teal-500/10 border border-teal-500/20 text-teal-300"
-        />
-        <LifelineBtn
-          label="Swap"
-          hint="re-pick"
-          available={lifelines.songSwap[playerKey] && locked}
-          used={!lifelines.songSwap[playerKey]}
-          onClick={() => onLifeline('songSwap')}
-          accentClass="bg-orange-500/10 border border-orange-500/20 text-orange-300"
-        />
-        <LifelineBtn
-          label="Double"
-          hint="2 pts"
-          available={lifelines.doubleDown[playerKey]}
-          used={!lifelines.doubleDown[playerKey]}
-          onClick={() => onLifeline('doubleDown')}
-          accentClass="bg-amber-500/10 border border-amber-500/20 text-amber-300"
-        />
       </div>
     </div>
   )

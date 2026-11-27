@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
 import Countdown from './Countdown'
+import GameNav from './GameNav'
 import { judgeWithAi } from '../lib/api'
 import type { GameState } from '../App'
-import type { AiVerdict, PlayerKey, RoundWinner, SongPick } from '../types'
+import type { AiVerdict, Phase, PlayerKey, RoundWinner, SongPick } from '../types'
 import { DEFEND_SECONDS } from '../types'
 
 const ACCENTS: Record<PlayerKey, { text: string; ring: string; soft: string; border: string }> = {
@@ -20,9 +21,11 @@ function display(pick: SongPick | null): string {
 export default function RevealScreen({
   state,
   onAward,
+  onJump,
 }: {
   state: GameState
   onAward: (winner: RoundWinner) => void
+  onJump: (phase: Phase) => void
 }) {
   const [stage, setStage] = useState<'reveal' | 'defend' | 'judge'>('reveal')
   const [defendDeadline, setDefendDeadline] = useState(() => Date.now() + DEFEND_SECONDS * 1000)
@@ -78,10 +81,20 @@ export default function RevealScreen({
   }, [crowdVotes])
 
   return (
-    <div className="relative min-h-screen flex items-center justify-center p-4 sm:p-6">
+    <div className="relative min-h-screen flex flex-col">
       <SceneBackground />
+      <GameNav
+        phase="reveal"
+        onBack={() => onJump('prompt')}
+        onJump={onJump}
+        p1Name={state.player1.name}
+        p2Name={state.player2.name}
+        p1Points={state.player1.points}
+        p2Points={state.player2.points}
+        round={state.round}
+      />
 
-      <div className="relative z-10 w-full max-w-3xl flex flex-col gap-4">
+      <div className="relative z-10 w-full max-w-3xl mx-auto flex-1 flex flex-col justify-center gap-4 p-4 sm:p-6">
         {/* Prompt strip */}
         <div className="glass-card px-4 sm:px-6 py-3">
           <div className="text-[10px] uppercase tracking-[0.2em] text-white/30 mb-1">

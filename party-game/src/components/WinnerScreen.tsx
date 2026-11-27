@@ -1,16 +1,20 @@
 import { motion } from 'framer-motion'
 import Confetti from 'react-confetti'
 import SceneBackground from './SceneBackground'
+import GameNav from './GameNav'
 import type { GameState } from '../App'
+import type { Phase } from '../types'
 
 export default function WinnerScreen({
   state,
   onNextRound,
   onPlayAgain,
+  onJump,
 }: {
   state: GameState
   onNextRound: () => void
   onPlayAgain: () => void
+  onJump: (phase: Phase) => void
 }) {
   const { player1, player2, roundWinner, champion, round, targetPoints } = state
   const matchOver = champion !== null
@@ -28,8 +32,18 @@ export default function WinnerScreen({
         : { color: '#f472b6', glow: 'rgba(244,114,182,0.2)' }
 
   return (
-    <div className="relative min-h-screen flex items-center justify-center p-4 sm:p-6">
+    <div className="relative min-h-screen flex flex-col">
       <SceneBackground />
+      <GameNav
+        phase="winner"
+        onBack={() => onJump('reveal')}
+        onJump={onJump}
+        p1Name={player1.name}
+        p2Name={player2.name}
+        p1Points={player1.points}
+        p2Points={player2.points}
+        round={round}
+      />
       <Confetti
         numberOfPieces={matchOver ? 350 : 180}
         recycle={false}
@@ -39,7 +53,7 @@ export default function WinnerScreen({
       <motion.div
         initial={{ opacity: 0, y: 20, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        className="relative z-10 w-full max-w-md glass-card-elevated p-8 sm:p-10 text-center"
+        className="relative z-10 w-full max-w-md mx-auto my-auto glass-card-elevated p-8 sm:p-10 text-center"
       >
         <motion.div
           animate={{ y: [0, -8, 0] }}
