@@ -2,10 +2,10 @@
 nixPkgs = ["nodejs_20", "python312"]
 
 [phases.install]
-cmds = ["npm ci", "pip install -r requirements.txt"]
+cmds = ["npm ci", "python3 -m pip install --upgrade pip", "python3 -m pip install -r requirements.txt"]
 
 [phases.build]
 cmds = ["npm run build"]
 
 [start]
-cmd = "gunicorn --bind 0.0.0.0:${PORT:-3001} --workers 2 --threads 4 --timeout 120 server.app:app"
+cmd = "gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 server.app:app"
