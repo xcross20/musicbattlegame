@@ -12,17 +12,25 @@ CORS(app)
 
 yt = YTMusic()
 
-# the newest OpenAI model is "gpt-5" which was released August 7, 2025.
-# do not change this unless explicitly requested by the user
-AI_INTEGRATIONS_OPENAI_API_KEY = os.environ.get("AI_INTEGRATIONS_OPENAI_API_KEY")
-AI_INTEGRATIONS_OPENAI_BASE_URL = os.environ.get("AI_INTEGRATIONS_OPENAI_BASE_URL")
+API_KEY = os.environ.get("OPENAI_API_KEY") or os.environ.get("AI_INTEGRATIONS_OPENAI_API_KEY")
+BASE_URL = os.environ.get("OPENAI_BASE_URL") or os.environ.get("AI_INTEGRATIONS_OPENAI_BASE_URL")
+MODEL = os.environ.get("OPENAI_MODEL", "gpt-5-mini")
 
 openai_client = None
-if AI_INTEGRATIONS_OPENAI_API_KEY and AI_INTEGRATIONS_OPENAI_BASE_URL:
-    openai_client = OpenAI(
-        api_key=AI_INTEGRATIONS_OPENAI_API_KEY,
-        base_url=AI_INTEGRATIONS_OPENAI_BASE_URL
-    )
+if API_KEY:
+    kwargs = {"api_key": API_KEY}
+    if BASE_URL:
+        kwargs["base_url"] = BASE_URL
+    openai_client = OpenAI(**kwargs)
+
+
+@app.route("/api/health", methods=["GET"])
+def health():
+    return jsonify({
+        "status": "ok",
+        "judge": bool(openai_client),
+        "model": MODEL if openai_client else None,
+    })
 
 
 @app.route("/api/search", methods=["GET"])
@@ -32,20 +40,26 @@ def search_songs():
         return jsonify([])
 
     try:
-        results = yt.search(query, filter="songs", limit=8)
+        results = yt.search(query, filter="videos", limit=8)[:8]
         mapped = []
         for item in results:
             video_id = item.get("videoId", "")
             title = item.get("title", "")
-            artists = ", ".join(a.get("name", "") for a in item.get("artists", []))
-            display_title = f"{title} - {artists}" if artists else title
+            artists = ", ".join(a.get("name", "") for a in item.get("artists", []) if a.get("name"))
             thumbnails = item.get("thumbnails", [])
             thumb_url = thumbnails[-1]["url"] if thumbnails else ""
+            year = item.get("year")
+            try:
+                year_int = int(year) if year else None
+            except (TypeError, ValueError):
+                year_int = None
 
             mapped.append({
                 "videoId": video_id,
-                "title": display_title,
+                "title": title,
+                "artist": artists,
                 "thumbnail": thumb_url,
+                "year": year_int,
             })
         return jsonify(mapped)
     except Exception as e:
@@ -53,141 +67,106 @@ def search_songs():
         return jsonify([])
 
 
+JUDGE_SYSTEM = (
+    "You are the judge of a two-player music battle game. You are decisive, concise, and fair. "
+    "You always answer with a single valid JSON object and nothing else."
+)
+
+
+def _year_hint(value):
+    if value is None or value == "":
+        return "unknown"
+    return str(value)
+
+
 @app.route("/api/ai-judge", methods=["POST"])
 def ai_judge():
     if not openai_client:
-        return jsonify({"error": "AI judge not available"}), 503
+        return jsonify({"error": "AI judge not available. Set OPENAI_API_KEY."}), 503
 
-    data = request.get_json()
-    category = data.get("category", "")
+    data = request.get_json(silent=True) or {}
+    prompt_text = data.get("promptText") or data.get("prompt") or data.get("category") or ""
+    prompt_kind = data.get("promptKind", "")
+    year_from = data.get("yearFrom")
+    year_to = data.get("yearTo")
+    hint = data.get("hint", "")
     song1 = data.get("song1", "")
     song2 = data.get("song2", "")
+    song1_year = data.get("song1Year")
+    song2_year = data.get("song2Year")
     player1_name = data.get("player1Name", "Player 1")
     player2_name = data.get("player2Name", "Player 2")
 
-    if not category or not song1 or not song2:
-        return jsonify({"error": "Missing category or songs"}), 400
+    if not prompt_text or not song1 or not song2:
+        return jsonify({"error": "Missing prompt or songs"}), 400
 
-    prompt = f"""You are the AI Judge for a Song Battle Royale game. Two players have each picked a song for the category "{category}".
+    era_block = ""
+    if year_from is not None and year_to is not None:
+        era_block = f"""
+RULE CHECK — this prompt names a year range ({year_from}–{year_to}):
+Verify each song's original release year first.
+A song released outside that range cannot win, no matter how famous it is.
+A song 1–2 years outside the range is a weak fit, not an automatic zero.
+Known release years (if provided): Song 1 = {_year_hint(song1_year)}; Song 2 = {_year_hint(song2_year)}.
+If a year is unknown, use your own knowledge of the original recording.
+"""
+    hint_block = f"\nExtra guidance: {hint}\n" if hint else ""
+    kind_block = f"Prompt type: {prompt_kind}\n" if prompt_kind else ""
 
-{player1_name}'s pick: "{song1}"
-{player2_name}'s pick: "{song2}"
+    user_prompt = f"""PROMPT THE PLAYERS ANSWERED:
+"{prompt_text}"
+{kind_block}{hint_block}
+Song 1 ({player1_name}): "{song1}"
+Song 2 ({player2_name}): "{song2}"
+{era_block}
+SCORE each song 0–100 using only these four criteria:
+- Prompt fit: 40. How directly the song answers this specific prompt.
+- Cultural / emotional impact: 25. The feeling, weight, or cultural meaning it carries for this prompt.
+- Recognition: 20. How well-known the song is; a song nobody knows cannot land with an audience.
+- Creativity: 15. The risk and originality of the pick versus the obvious answer.
 
-STEP 1 — IDENTIFY CATEGORY TYPE:
-Determine which type this category falls into:
+A song that does not exist, or a placeholder like "(no pick)", scores 0.
+Fame alone does not answer the prompt. The only question is: which song better answered the prompt, and why?
 
-A) ERA + GENRE (e.g. "00's R&B (2000-2010)", "90's Hits", "80's Hits", "00's Hip Hop (2000-2010)", "00's Rock (2000-2010)", "00's Pop (2000-2010)", "00's Country (2000-2010)", "2010's Hits", "70's Hits"):
-   - Check 1 (ERA): Was this song released in the correct decade? Be precise about release year.
-   - Check 2 (GENRE): Does the song fit the genre or a closely associated sub-genre?
-     * "R&B" includes: R&B, neo-soul, contemporary R&B, quiet storm, new jack swing
-     * "Hip Hop" includes: hip hop, rap, crunk, snap, trap, boom bap, conscious rap
-     * "Rock" includes: rock, alternative, indie rock, punk, grunge, hard rock, pop-rock
-     * "Pop" includes: pop, dance-pop, synth-pop, electropop, teen pop
-     * "Country" includes: country, country pop, country rock, outlaw country, americana
-     * "Hits" (decade only) = any genre, just must be from that decade
-   - SCORING: Both checks pass = 25-40 relevancy. One check fails = 10-20 relevancy. Both fail = 0-5.
-
-B) REGIONAL (e.g. "Atlanta Rap", "East Coast Hip Hop", "West Coast Hip Hop", "Chicago Rap"):
-   - Is the artist from or closely associated with this region?
-   - Does the sound match the regional style?
-   - Artists who have strong ties to a region (lived there, came up there, rep it) count even if born elsewhere.
-
-C) MOOD / VIBE (e.g. "Party", "Workout", "Baby Making Songs", "Break Up", "Love", "Cheating", "Motivation", "Smoking Songs", "Hype Myself Songs (Boss Energy)", "Summer", "Dance Songs", "Booty Clapping", "I'm the Ish Songs", "White Girl Rocks", "Black Girl Bops"):
-   - Judge by the song's ENERGY, MOOD, TEMPO, and VIBE — not strict genre.
-   - "Party" = bangers people dance to at parties, crowd singalongs, high energy
-   - "Workout" = high BPM, aggressive energy, pump-up anthems (e.g. "Lose Yourself", "Till I Collapse", "Power" by Kanye)
-   - "Baby Making Songs" = slow, sensual, intimate mood music (e.g. "Take You Down" by Chris Brown, "Nobody" by Keith Sweat, "Adorn" by Miguel)
-   - "Break Up" = heartbreak, moving on, emotional release (e.g. "Irreplaceable" by Beyonce, "So Sick" by Ne-Yo, "We Are Never Getting Back Together")
-   - "Love" = romantic love songs of any genre
-   - "Cheating" = songs about infidelity from any perspective
-   - "Motivation" = inspirational, keep-pushing anthems (e.g. "Eye of the Tiger", "Hustlin" by Rick Ross, "Started from the Bottom")
-   - "Smoking Songs" = laid-back, chill vibes (e.g. "Roll Up" by Wiz Khalifa, "Because I Got High" by Afroman, "How High" by Method Man)
-   - "Hype Myself Songs (Boss Energy)" = self-confidence anthems (e.g. "Nonstop" by Drake, "I'm Different" by 2 Chainz, "Did It On Em" by Nicki Minaj)
-   - "I'm the Ish Songs" = swagger and self-hype (e.g. "Win" by Jay Rock, "Grindin All My Life" by Nipsey Hussle, "All I Do Is Win" by DJ Khaled)
-   - "Summer" = feel-good warm weather anthems
-   - "Dance Songs" = songs with actual dances/routines (e.g. "Lean Wit It Rock Wit It", "Walk It Out", "Crank That", "Cupid Shuffle")
-   - "Booty Clapping" = twerk/bounce music, bass-heavy
-   - "White Girl Rocks" = songs white girls go crazy for at parties/clubs
-   - "Black Girl Bops" = songs Black women love and anthem to
-   - These categories are VERY flexible on genre — a country song CAN be a party song, an R&B song CAN be a workout song. Judge the VIBE.
-
-D) GENRE-ONLY (e.g. "Gangster Rap", "Emo Rap", "Latin", "Afrobeats", "Gospel", "Worship", "Jazz", "Motown", "Funk / Disco", "Soul Ballads", "Country Pop", "Pop Songs"):
-   - "Gangster Rap" = street life, hustling themes (e.g. "Nuthin but a G Thang", "Regulate", "Still D.R.E.")
-   - "Emo Rap" = emotional/introspective rap, often melodic (e.g. "Lucid Dreams" by Juice WRLD, "XO Tour Llif3" by Lil Uzi Vert, "Sad!" by XXXTentacion)
-   - "Latin" = Latin music including reggaeton, salsa, bachata, Latin pop (e.g. "Despacito", "Vivir Mi Vida", "Bailando")
-   - "Afrobeats" = West African pop music (e.g. "Peru" by Fireboy DML, "Essence" by Wizkid, "Last Last" by Burna Boy)
-   - "Gospel" = gospel music (e.g. "Amazing Grace", "I Can Only Imagine", "Oh Happy Day")
-   - "Worship" = contemporary worship music (e.g. "Oceans" by Hillsong, "How Great Is Our God", "Reckless Love")
-   - "Jazz" = jazz standards, jazz fusion, smooth jazz (e.g. "Take Five", "So What" by Miles Davis, "Fly Me to the Moon")
-   - "Motown" = Motown Records era soul (e.g. "Ain't No Mountain High Enough", "I Heard It Through the Grapevine", "My Girl")
-   - "Funk / Disco" = funk or disco (e.g. "Good Times" by Chic, "Stayin' Alive", "Superstition" by Stevie Wonder)
-   - "Soul Ballads" = soulful slow songs (e.g. "At Last" by Etta James, "A Change Is Gonna Come" by Sam Cooke)
-   - "Country Pop" = country with pop crossover appeal (e.g. "Man! I Feel Like a Woman!" by Shania Twain, "Before He Cheats" by Carrie Underwood)
-   - Accept songs in the genre OR closely related sub-genres.
-
-E) SPECIAL (e.g. "Movie Songs", "Broadway Songs", "Christmas", "Patriotic Songs", "Group Songs"):
-   - "Movie Songs" = featured prominently in a movie soundtrack (e.g. "My Heart Will Go On", "Skyfall", "Lose Yourself" from 8 Mile)
-   - "Broadway Songs" = from a musical theater production (e.g. "Defying Gravity", "My Shot", "Memory")
-   - "Christmas" = Christmas/holiday songs (e.g. "All I Want for Christmas Is You", "Last Christmas", "Jingle Bell Rock")
-   - "Patriotic Songs" = patriotic themes (e.g. "God Bless the USA", "Born in the U.S.A.", "America the Beautiful")
-   - "Group Songs" = performed by a group/band/duo, NOT a solo artist (e.g. Queen, Boyz II Men, Destiny's Child, OutKast)
-
-STEP 2 — VERIFICATION CHECK (CRITICAL):
-Before finalizing your relevancy score, you MUST perform this verification:
-- If you are about to give a relevancy score below 10, ask yourself: "Is this song genuinely in a COMPLETELY different world from this category, or is it just not a perfect fit?"
-- A score of 0-5 is ONLY for songs that have absolutely NOTHING to do with the category (e.g. a Christmas song for "Gangster Rap", or a country ballad for "Afrobeats").
-- If the song is even PARTIALLY in the right ballpark (right genre family, right era neighborhood, right general vibe), the relevancy should be at MINIMUM 10-15.
-- For era categories: a song released 1-2 years outside the decade boundary (e.g. 1999 for "00's") should get 15-20 relevancy, not 0. It's close enough to penalize but not reject entirely.
-- For mood categories: if a song could reasonably be played in that context by SOME people, give it at least 15 relevancy.
-- ONLY give 0 relevancy for "(no pick)", fake/nonexistent songs, or songs that are genuinely the polar opposite of the category.
-
-STEP 3 — SCORE (out of 100):
-1. **Category Relevancy** (40 points) — Apply the rules above with the verification check.
-2. **Popularity & Recognition** (25 points) — Chart performance, streams, cultural awareness.
-3. **Cultural Impact** (20 points) — Influence within the genre, classic status.
-4. **Boldness of Pick** (15 points) — Deep cut vs obvious/generic pick. Reward creativity.
-
-If a song is "(no pick)" or clearly nonexistent, give total score of 0.
+Decide a winner. Higher score wins. If the scores are within 2 points, call it a tie.
 
 Respond with valid JSON only:
 {{
-  "song1Score": <number 0-100>,
-  "song2Score": <number 0-100>,
-  "song1Breakdown": {{
-    "relevancy": <number 0-40>,
-    "popularity": <number 0-25>,
-    "impact": <number 0-20>,
-    "boldness": <number 0-15>
-  }},
-  "song2Breakdown": {{
-    "relevancy": <number 0-40>,
-    "popularity": <number 0-25>,
-    "impact": <number 0-20>,
-    "boldness": <number 0-15>
-  }},
-  "song1Reasoning": "<2-3 sentences: what category type is this, did the song pass validation checks, explain score>",
-  "song2Reasoning": "<2-3 sentences: what category type is this, did the song pass validation checks, explain score>",
-  "verdict": "<1 sentence dramatic verdict announcing the winner>"
-}}"""
+  "song1Score": 82,
+  "song2Score": 76,
+  "winner": "song1",
+  "reason": "Song 1 fits the prompt more directly and has a stronger emotional payoff."
+}}
+
+winner must be one of: "song1", "song2", "tie".
+reason is one or two sentences.
+"""
 
     try:
         response = openai_client.chat.completions.create(
-            model="gpt-5-mini",
+            model=MODEL,
             messages=[
-                {"role": "system", "content": "You are an extremely knowledgeable music expert, historian, and fair judge. You know release years, genres, sub-genres, artist origins, regional sounds, and cultural context for songs across all eras and styles. You validate songs rigorously against category requirements before scoring. Always respond with valid JSON only."},
-                {"role": "user", "content": prompt}
+                {"role": "system", "content": JUDGE_SYSTEM},
+                {"role": "user", "content": user_prompt},
             ],
             response_format={"type": "json_object"},
-            max_completion_tokens=2048
+            max_completion_tokens=600,
         )
-
         result_text = response.choices[0].message.content or "{}"
-        finish_reason = response.choices[0].finish_reason
-        if finish_reason == "length":
-            print(f"AI Judge WARNING: Response truncated (finish_reason=length)")
         result = json.loads(result_text)
-        return jsonify(result)
 
+        winner = result.get("winner")
+        if winner not in ("song1", "song2", "tie"):
+            s1 = result.get("song1Score", 0) or 0
+            s2 = result.get("song2Score", 0) or 0
+            winner = "song1" if s1 > s2 else "song2" if s2 > s1 else "tie"
+
+        return jsonify({
+            "song1Score": int(result.get("song1Score") or 0),
+            "song2Score": int(result.get("song2Score") or 0),
+            "winner": winner,
+            "reason": result.get("reason") or "The judge did not explain.",
+        })
     except Exception as e:
         print(f"AI Judge error: {e}")
         return jsonify({"error": f"AI judge failed: {str(e)}"}), 500
@@ -203,5 +182,4 @@ def serve_frontend(path):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 3001))
-    host = "0.0.0.0" if port == 5000 else "localhost"
-    app.run(host=host, port=port)
+    app.run(host="0.0.0.0", port=port)
