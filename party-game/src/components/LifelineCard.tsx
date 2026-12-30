@@ -13,13 +13,14 @@ export const POWER_UPS = {
 
 export type PowerUp = keyof typeof POWER_UPS
 
-export default function LifelineCard({ kind, remaining, enabled, onActivate, blockedText, playerName }: {
+export default function LifelineCard({ kind, remaining, enabled, onActivate, blockedText, playerName, compact = false }: {
   kind: PowerUp
   remaining: boolean
   enabled: boolean
   onActivate: () => void
   blockedText?: string
   playerName?: string
+  compact?: boolean
 }) {
   const power = POWER_UPS[kind]
   return (
@@ -27,19 +28,22 @@ export default function LifelineCard({ kind, remaining, enabled, onActivate, blo
       type="button"
       disabled={!enabled || !remaining}
       onClick={onActivate}
-      className={`lifeline-card ${!remaining ? 'lifeline-spent' : ''}`}
+      className={`lifeline-card ${compact ? 'lifeline-card-compact' : ''} ${!remaining ? 'lifeline-spent' : ''}`}
       style={{ '--lifeline-accent': power.accent } as CSSProperties}
       data-lifeline={kind}
+      title={compact ? `${power.effect} · ${power.scope}` : undefined}
       aria-label={`${power.label}${playerName ? ' — ' + playerName : ''}, ${remaining ? '1 available' : 'used'}, ${power.effect}, ${power.scope}${blockedText && remaining && !enabled ? ', ' + blockedText : ''}`}
     >
       <div className="lifeline-card-top">
-        <span className="lifeline-symbol" aria-hidden="true">{power.icon}</span>
+        <span className="lifeline-symbol" aria-hidden="true">{compact && kind === 'timeOut' ? '+30s' : power.icon}</span>
         <span className="lifeline-status">{remaining ? '1 LEFT' : 'USED'}</span>
       </div>
       {playerName && <span className="lifeline-player">{playerName}</span>}
       <span className="lifeline-label">{power.label}</span>
-      <span className="lifeline-effect">{power.effect}</span>
-      <span className="lifeline-scope">{power.scope}</span>
+      {!compact && <>
+        <span className="lifeline-effect">{power.effect}</span>
+        <span className="lifeline-scope">{power.scope}</span>
+      </>}
       {remaining && !enabled && blockedText && <span className="lifeline-blocked">{blockedText}</span>}
     </button>
   )

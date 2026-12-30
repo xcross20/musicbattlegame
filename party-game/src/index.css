@@ -259,3 +259,17 @@ body {
   .game-nav-steps { order: 3; flex: 1 0 100%; justify-content: flex-start; padding: 3px 2px; }
   .game-nav-steps button { flex: 1 0 auto; min-height: 42px; font-size: 10px; text-align: center; }
 }
+
+/* Unified Song Battle visual system. */
+:root {
+  --bg-deep:#0d0f19;
+  --battle-action:#c5f76b;
+  --battle-player-one:#60a5fa;
+  --battle-player-two:#f472b6;
+  --battle-victory:#facc15;
+}
+.arena-scene { background:var(--bg-deep); }
+.glass-input:focus {border-color:#c5f76b88;box-shadow:0 0 0 3px #c5f76b1d}
+.brand-wordmark{display:flex;align-items:center;gap:7px;color:#f1f4fb;font-weight:950;letter-spacing:.11em;min-height:28px}
+.brand-wordmark>span{font-size:17px;color:var(--battle-action)}
+.brand-wordmark small{font-size:9px;color:#94a3b8;font-weight:700;letter-spacing:.06em}

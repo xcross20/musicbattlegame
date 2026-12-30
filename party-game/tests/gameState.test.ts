@@ -183,3 +183,20 @@ test('external fallback is explicitly host timed, persists deadline, and cannot 
   assert.equal(s.reveal.playback.p1.skipped,false)
   assert.equal(confirmExternalPlayback(s,'p1',1,33000),s)
 })
+
+test('lobby and setup navigation cannot erase an active round or reset its timer',()=>{
+  let s=lockCategory(choosePrompt(makeGame(config),category))
+  s=startTurn(s,'p1',1000)
+  s=changeDraft(s,'p1',{query:'Private unfinished pick',selected:null})
+  const original=s
+  s=restoreGame(JSON.stringify(navigate(s,'home')))
+  assert.equal(s.phase,'home')
+  assert.equal(s.gameId,original.gameId)
+  assert.equal(s.pickDeadline,original.pickDeadline)
+  assert.equal(s.drafts.p1.query,'Private unfinished pick')
+  s=navigate(s,'setup')
+  s=navigate(s,'pick')
+  assert.deepEqual(s,restoreGame(JSON.stringify(original)))
+  assert.equal(freshGame().phase,'home')
+  assert.equal(restoreGame(JSON.stringify({...freshGame(),phase:'setup'})).phase,'setup')
+})

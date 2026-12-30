@@ -88,13 +88,13 @@ export default function WinnerScreen({
         </div>
 
         {matchOver ? (
-          <h1 className="font-display text-4xl sm:text-7xl font-bold gradient-text-gold break-words mb-2">
+          <h1 className="font-display text-4xl sm:text-7xl font-black italic gradient-text-gold break-words mb-2">
             {championName}
           </h1>
         ) : isTie ? (
           <h1 className="font-display text-4xl font-bold text-white/80 mb-2">It&apos;s a tie</h1>
         ) : (
-          <h1 className="font-display text-4xl sm:text-6xl font-bold mb-2 break-words" style={{ color: accent.color }}>
+          <h1 className="font-display text-4xl sm:text-6xl font-black italic mb-2 break-words" style={{ color: accent.color }}>
             {winnerName}
           </h1>
         )}
@@ -148,14 +148,14 @@ export default function WinnerScreen({
         {matchOver ? (
           <button
             onClick={onPlayAgain}
-            className="glass-btn w-full py-4 text-lg bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-glow-purple"
+            className="glass-btn w-full py-4 text-lg bg-lime-300 text-[#10170c] font-black"
           >
             Play Again
           </button>
         ) : (
           <button
             onClick={onNextRound}
-            className="glass-btn w-full py-4 text-lg bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-glow-purple"
+            className="glass-btn w-full py-4 text-lg bg-lime-300 text-[#10170c] font-black"
           >
             Next Round →
           </button>

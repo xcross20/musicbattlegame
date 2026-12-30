@@ -12,13 +12,17 @@ async function setup(page: Page, mode: 'AI Judge' | 'Human Judge' | 'Crowd Vote'
     return route.continue()
   })
   await page.goto('/')
+  await page.getByRole('button', {name:'Start a battle', exact:true}).click()
   await page.getByRole('textbox', { name: 'Player 1 name' }).fill('Immanuel')
   await page.getByRole('textbox', { name: 'Player 2 name' }).fill('Tiffy')
   await page.reload()
   await expect(page.getByRole('textbox', { name: 'Player 1 name' })).toHaveValue('Immanuel')
   await expect(page.getByRole('textbox', { name: 'Player 2 name' })).toHaveValue('Tiffy')
   await page.getByRole('button', { name: new RegExp(mode) }).click()
-  if (!defense) await page.getByRole('button', { name: /30-second defenses/ }).click()
+  if (!defense) {
+    await page.getByRole('button', {name:/Advanced game settings/}).click()
+    await page.getByRole('button', { name: /30-second defenses/ }).click()
+  }
   await page.getByRole('button', { name: 'Start Battle' }).click()
   await expect(page).toHaveURL(/#\/prompt/)
   await page.reload()
@@ -225,7 +229,11 @@ test('individual defense clocks auto-advance and stay independent during refresh
   await page.clock.runFor(18050)
   await expect(page.getByRole('region',{name:'Tiffy defense'})).toBeVisible()
   const second = (await session(page)).reveal.defendDeadline
-  expect(second - await page.evaluate(()=>Date.now())).toBeGreaterThan(29000)
+  // The transition grants a full independent 30s; time spent awaiting
+  // the rendered region is not part of that assertion (CI can be slower).
+  expect(second - first).toBeGreaterThanOrEqual(30000)
+  expect(second - first).toBeLessThan(32000)
+  expect(second - await page.evaluate(()=>Date.now())).toBeGreaterThan(25000)
   await page.clock.runFor(30050)
   await expect(page.getByText("Judge's Decision")).toBeVisible()
   expect((await session(page)).reveal.defended).toEqual({p1:true,p2:true})
