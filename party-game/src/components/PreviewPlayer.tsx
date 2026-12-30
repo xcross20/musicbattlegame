@@ -292,6 +292,14 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
                 // between the last poll and the actual end-of-video event.
                 const before = startPosition
                 try { const current = sample(); if (current && baseline) record(current) } catch { /* no unverifiable credit */ }
+                // YouTube's end callback and monotonic clock can differ by a
+                // few milliseconds. Treat only a sub-frame (10ms) remainder
+                // at a genuine end event as completed, never a substantive gap.
+                if (!finished && remaining <= 0.01 && reachedStart) {
+                  remaining = 0
+                  callbacks.current.onProgress(0, baseline?.position ?? startPosition)
+                  done()
+                }
                 if (startPosition !== before && !finished) {
                   // Some short embeds immediately end at an out-of-range default
                   // seek before returning duration. The earlier valid offset is
