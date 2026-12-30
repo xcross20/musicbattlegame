@@ -34,7 +34,7 @@ class PlaybackSourcesTests(unittest.TestCase):
         self.assertEqual(len(self.sources("Cafe Bleu", "A B and C").json), 1)
         self.assertEqual(self.sources("Bleu Cafe", "A B and C").json, [])
 
-    def test_no_automatic_region_guess(self):
+    def test_configured_catalog_region_and_explicit_unknown_region(self):
         self.yt.search.return_value = [candidate(f"testVideo{i:02d}") for i in range(1,7)]
         self.get.return_value = response([
             metadata("testVideo01", restriction={"allowed": ["US"]}),
@@ -44,7 +44,9 @@ class PlaybackSourcesTests(unittest.TestCase):
             metadata("testVideo05", embeddable=False),
             {"id": "testVideo06"},
         ])
-        self.assertEqual([r["videoId"] for r in self.sources().json], ["testVideo03"])
+        with patch.object(api, "YOUTUBE_REGION", "US"):
+            self.assertEqual([r["videoId"] for r in self.sources().json], ["testVideo01", "testVideo02", "testVideo03"])
+        self.assertEqual([r["videoId"] for r in self.sources(region="unknown").json], ["testVideo03"])
         self.assertEqual([r["videoId"] for r in self.sources(region="US").json], ["testVideo01", "testVideo02", "testVideo03"])
         self.assertEqual([r["videoId"] for r in self.sources(region="GB").json], ["testVideo03"])
 
