@@ -260,6 +260,24 @@ def _profile(data):
     return "era" if data["yearFrom"] is not None else "general"
 
 
+# Compound era categories (e.g. 00s Hip Hop, 90s R&B) require a separate
+# genre check even when the model omits one. Plain decade hits do not.
+_GENRE_TERMS = re.compile(
+    r"\b(?:hip[ -]*hop|rap|r\s*&\s*b|rnb|rhythm and blues|rock|pop|country|jazz|"
+    r"gospel|soul|disco|funk|reggae|reggaeton|latin|afrobeats|blues|metal|punk|"
+    r"folk|classical|electronic|dancehall|soundtrack|broadway)\b", re.I
+)
+
+def _additional_factual_gate(data):
+    if data["promptKind"] == "genre":
+        return True
+    if data["promptKind"] == "era" or data["yearFrom"] is not None:
+        if _GENRE_TERMS.search(data["promptText"]):
+            return True
+        return "any genre" not in data["hint"].lower() and bool(_GENRE_TERMS.search(data["hint"]))
+    return False
+
+
 def _weights(profile):
     return dict(zip(RUBRIC, PROFILES[profile]))
 
@@ -339,7 +357,7 @@ def _song_judgment(result, data, number, weights):
             "points": _score(entry.get("points"), 100),
             "reason": _judge_text(entry.get("reason"), 320),
         }
-    uncertainty = _judge_text(result.get("uncertainty"), 400)
+    uncertainty = "Model knowledge and audience estimates are not independently verified; no audio or spoken defense was analyzed. " + _judge_text(result.get("uncertainty"), 400)
     evidence = _evidence(result, data, number)
     estimated_year = _validate_year(result.get("estimatedReleaseYear"))
     if supplied_year is not None:
@@ -369,16 +387,28 @@ def _song_judgment(result, data, number, weights):
     if status not in ("match", "mismatch", "uncertain", "not-applicable"):
         raise ValueError("Invalid factual category check")
     check_reason = _judge_text(result.get("factualCategoryReason"), 320)
-    factual_family = data["promptKind"] in ("genre", "era") or lo is not None
-    if factual_family or status in ("match", "mismatch", "uncertain"):
-        if status == "mismatch" and factual_family:
+    additional_gate = _additional_factual_gate(data)
+    if additional_gate:
+        if status == "mismatch":
             eligibility = "ineligible"
             eligibility_reason = "AI identifies a factual category mismatch (not independently verified). " + check_reason
             criteria = {key: {"points": 0, "reason": "Not scored: category mismatch."} for key in RUBRIC}
-        elif status in ("match", "mismatch", "uncertain") or (status == "not-applicable" and data["promptKind"] == "genre"):
+        else:
+            # The year may be supplied and valid, but genre/artist/soundtrack
+            # requirements are still not independently verified. Even a model
+            # that incorrectly says not-applicable cannot mark this eligible.
             eligibility = "uncertain"
             previous = eligibility_reason + " " if eligibility_reason else ""
-            eligibility_reason = previous + "AI category assessment is provisional. " + check_reason
+            eligibility_reason = previous + (
+                "Additional genre/category eligibility was not checked by the model; the host should confirm."
+                if status == "not-applicable" else "AI category assessment is provisional. " + check_reason
+            )
+    elif lo is None and status in ("match", "mismatch", "uncertain"):
+        # A subjective theme is not a hard factual eligibility gate.
+        eligibility = "uncertain"
+        eligibility_reason = "AI identified a possible category condition; treat it as provisional, not a disqualification. " + check_reason
+    # Plain decade eligibility is entirely governed by the supplied-year gate
+    # above, not the model's redundant or conflicting category status.
 
     return {
         "criteria": criteria,
@@ -499,14 +529,15 @@ Known release years (if provided): Song 1 = {_year_hint(song1_year)}; Song 2 = {
 {era_block}
 Official competitive social music battle: choose the strongest ELIGIBLE song, not merely the most literal category answer.
 Profile: {profile}; category-specific weights: {json.dumps(weights)}.
+Additional factual category check required: {str(_additional_factual_gate(canonical)).lower()}. If true, explicitly evaluate the additional genre/artist/other objective constraint and return match, mismatch or uncertain (not not-applicable). If false, year gates are enforced by the server; subjective themes are not factual eligibility gates.
 First consider mandatory factual category requirements (year, genre, artist, soundtrack, region, group or other objective constraint). Return factualCategoryCheck match/mismatch/uncertain/not-applicable and factualCategoryReason. Use mismatch only for a clear contradiction. If uncertain, label the judgment provisional. Do not invent independent verification.
 Establish song-specific historical and musical context from supplied metadata and your model knowledge; compare BOTH songs at the same standard. Judge the song, not the artist's reputation. No automatic nostalgia or mainstream bias; respect regional communities and genre-defining modern and historical songs.
 Score five distinct criteria on integer 0–100 scales:
-- categoryRelevance: how directly the actual song suits the prompt and context; fame is not relevance.
+- categoryRelevance: how directly the actual song suits the prompt and context; fame is not relevance. In a purely factual decade/genre prompt, clearly qualifying tracks deserve comparable, high relevance scores; save influence and icon status for culturalImpact.
 - culturalImpact: enduring legacy, influence, historical significance, longevity and cultural penetration of this song. Commercial achievement only if reliably known; no fabricated charts, awards, certifications, streams, sales or historical facts.
 - crowdResonance: likely immediate recognizability and audience connection in the relevant musical community, distinct from enduring historical influence; this is an estimate, not an actual vote.
 - musicalImpact: likely power, emotion, performance, rhythm, energy and atmosphere from general knowledge; no audio or recording has been provided or heard.
-- creativity: compelling, intentional selection, not mere novelty; obvious iconic picks can be exceptional, obscurity gets no automatic reward.
+- creativity: thoughtful, compelling intentionality of the player's SONG CHOICE for this particular category, not originality of the recording's composition or production; obvious iconic picks can be exceptional, obscurity gets no automatic reward.
 Do not double count popularity. Compare relative strengths and sanity-check whether the outcome is defensible to knowledgeable audiences. If a higher-legacy song would lose under these weights, ensure the criterion explanations make clear why competing advantages outweigh legacy.
 Give each criterion a song-specific concise reason (max 320 chars), without claiming audio analysis, reproducing lyrics or inventing facts. Do not refer to Song A/B or players in criterion reasons/evidence. Give each song a brief uncertainty note (max 400 chars). Actual player defenses have not been supplied; do not claim to hear them. Supply original year estimate only if reasonably confident; otherwise null.
 Evidence: 1–4 entries each, type model-knowledge or subjective, detail max 320 chars. Never claim a source was verified, no invented citations or precise facts. Server adds supplied metadata evidence.

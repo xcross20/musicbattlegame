@@ -151,6 +151,23 @@ class ApiTests(unittest.TestCase):
         self.assertNotEqual(response.json["breakdown"]["song1"]["eligibility"], "ineligible")
         self.assertGreater(response.json["song1Score"], 0)
 
+    def test_compound_era_omitted_genre_check_is_provisional_and_pure_decade_not_model_gated(self):
+        payload={**self.payload,"promptKind":"era","promptText":"2000s Hip Hop","hint":"Hip hop and rap. Original release years 2000–2009.","yearFrom":2000,"yearTo":2009,"song1Year":2003,"song2Year":2005}
+        result=self.client.post("/api/ai-judge",json=payload)
+        self.assertEqual(result.status_code,200)
+        for row in result.json["breakdown"].values():
+            self.assertEqual(row["eligibility"],"uncertain")
+            self.assertIn("not checked",row["eligibilityReason"])
+            self.assertIn("not independently verified",row["uncertainty"])
+        prompt=self.ai.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+        self.assertIn("Additional factual category check required: true",prompt)
+        self.ai.chat.completions.create.return_value=upstream_result(detailed_result(judgment(check="mismatch"), judgment(check="uncertain")))
+        result=self.client.post("/api/ai-judge",json={**payload,"promptText":"2000s Hits","hint":"Any genre. Release year 2000–2009."})
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json["breakdown"]["song1"]["eligibility"],"eligible")
+        self.assertEqual(result.json["breakdown"]["song2"]["eligibility"],"eligible")
+        self.assertGreater(result.json["song1Score"],0)
+
     def test_contextual_win_quantifies_why_legacy_advantage_was_overcome(self):
         self.ai.chat.completions.create.return_value = upstream_result(detailed_result(
             judgment((100,50,95,95,90)), judgment((45,100,80,70,60))))
