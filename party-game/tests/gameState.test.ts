@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { freshGame, makeGame, choosePrompt, lockCategory, startTurn, changeDraft, consumeLifeline, lockPick, beginReveal, swapLockedPick, vetoCategory, navigate, updatePlayback, advanceReveal, beginDefense, closeDefense, recordAward, nextRound, roundToken, restoreGame, playbackPick, markPlaybackFailure, retryPlayback, replacePlaybackVersion, chooseExternalPlayback, startManualTimer, resetManualTimer, confirmExternalPlayback } from '../src/gameState.ts'
 import { categoryLibrary } from '../src/lib/categoryLibrary.ts'
 import type { GameState } from '../src/gameState.ts'
-const config = { player1Name: 'A', player2Name: 'B', judgeMode: 'human' as const, targetPoints: 3, defenseEnabled: true }
+const config = { player1Name: 'A', player2Name: 'B', judgeMode: 'human' as const, targetPoints: 3, categoryMode: 'rotation' as const, defenseEnabled: true }
 const category = categoryLibrary[0]
 function picks() {
   let s = lockCategory(choosePrompt(makeGame(config), category))
@@ -199,4 +199,84 @@ test('lobby and setup navigation cannot erase an active round or reset its timer
   assert.deepEqual(s,restoreGame(JSON.stringify(original)))
   assert.equal(freshGame().phase,'home')
   assert.equal(restoreGame(JSON.stringify({...freshGame(),phase:'setup'})).phase,'setup')
+})
+
+test('all four format/mode combinations preserve category, score, lifelines, and completion semantics',()=>{
+  for (const categoryMode of ['single', 'rotation'] as const) {
+    for (const targetPoints of [2,3]) {
+      let s=makeGame({...config,categoryMode,targetPoints,defenseEnabled:false})
+      const initialId=s.gameId
+      const selectedIds:string[]=[]
+      for (let round=1;round<=targetPoints;round++) {
+        assert.equal(s.round,round)
+        if (round===1 || categoryMode==='rotation') {
+          assert.equal(s.phase,'prompt')
+          assert.equal(s.promptSelected,false)
+          const available=categoryLibrary.find(p=>!selectedIds.includes(p.id))!
+          if(round>1) assert.equal(choosePrompt(s,categoryLibrary.find(p=>p.id===selectedIds[0])!),s)
+          s=lockCategory(choosePrompt(s,available))
+          selectedIds.push(available.id)
+        } else {
+          assert.equal(s.phase,'pick')
+          assert.equal(s.categoryLocked,true)
+          assert.equal(s.prompt.id,selectedIds[0])
+          const board=navigate(s,'prompt')
+          assert.equal(vetoCategory(board,'p1'),board) // no mutation of a fixed category
+          assert.equal(choosePrompt(board,categoryLibrary.find(p=>p.id!==selectedIds[0])!),board)
+          s=lockCategory(board)
+          assert.equal(s.phase,'pick')
+        }
+        const before=s
+        s=restoreGame(JSON.stringify(s))
+        assert.equal(s.categoryMode,categoryMode)
+        assert.equal(s.gameId,initialId)
+        assert.equal(s.player1.points,round-1)
+        assert.deepEqual(s.usedPromptIds,selectedIds)
+        assert.equal(s.picks.p1,null)
+        assert.equal(s.drafts.p2.query,'')
+        assert.equal(s.lifelines.timeOut.p1,round===1 || categoryMode==='rotation')
+        assert.equal(s.lifelines.crowdHype.p1,round===1 || categoryMode==='rotation')
+        s=startTurn(s,'p1',1000)
+        if(round===1) {
+          s=consumeLifeline(s,'p1','timeOut',1100)
+          s=consumeLifeline(s,'p1','crowdHype',1100)
+          s=consumeLifeline(s,'p1','phoneFriend',1100)
+        } else assert.equal(s.lifelines.phoneFriend.p1,false)
+        s=lockPick(changeDraft(s,'p1',{query:'Synthetic A '+round,selected:null}),'p1')
+        s=lockPick(changeDraft(startTurn(s,'p2',2000),'p2',{query:'Synthetic B '+round,selected:null}),'p2')
+        s=beginReveal(s)
+        s=advanceReveal(s,s.reveal.solo,true)
+        s=advanceReveal(s,s.reveal.solo,true)
+        const token=roundToken(s)
+        s=recordAward(s,'p1',token)
+        assert.equal(s.player1.points,round)
+        assert.equal(recordAward(s,'p1',token),s)
+        if(round===targetPoints) {
+          assert.equal(s.champion,'p1')
+          assert.equal(nextRound(s,token),s)
+        } else {
+          assert.equal(s.champion,null)
+          s=nextRound(s,token)
+          assert.equal(nextRound(s,token),s)
+          assert.equal(s.round,round+1)
+          assert.equal(s.pickDeadline,null)
+          assert.equal(s.reveal.playback.p1.remaining,30)
+          assert.equal(s.reveal.solo,round%2===1?'p2':'p1')
+        }
+        assert.equal(before.categoryMode,categoryMode)
+      }
+    }
+  }
+})
+
+test('old sessions migrate to category rotation and keep their existing round',()=>{
+  const s=lockCategory(choosePrompt(makeGame(config),category))
+  const old=JSON.parse(JSON.stringify(s))
+  delete old.categoryMode
+  const restored=restoreGame(JSON.stringify(old))
+  assert.equal(restored.categoryMode,'rotation')
+  assert.equal(restored.phase,'pick')
+  assert.equal(restored.categoryLocked,true)
+  assert.equal(restored.gameId,s.gameId)
+  assert.equal(restored.prompt.id,category.id)
 })

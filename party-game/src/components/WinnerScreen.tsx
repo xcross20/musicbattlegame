@@ -145,6 +145,7 @@ export default function WinnerScreen({
           />
         </div>
 
+        {!matchOver && <p className="text-xs font-semibold text-lime-200 mb-3">{state.categoryMode === 'single' ? 'Next round: same category · ' + state.prompt.text : 'Next round: choose a new category'}</p>}
         {matchOver ? (
           <button
             onClick={onPlayAgain}

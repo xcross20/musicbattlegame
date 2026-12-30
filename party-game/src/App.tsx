@@ -121,7 +121,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0d0f19] text-white">
       <div className="relative z-30 flex items-center justify-between px-4 py-2 bg-[#0b101c] border-b border-white/10 text-[10px] tracking-widest uppercase">
-        <button className="brand-wordmark" type="button" aria-label="Song Battle home" onClick={() => onJump('home')}><span aria-hidden="true">♫</span> SONG BATTLE <small>V2.3</small></button>
+        <button className="brand-wordmark" type="button" aria-label="Song Battle home" onClick={() => onJump('home')}><span aria-hidden="true">♫</span> SONG BATTLE <small>V2.4</small></button>
         <button type="button" aria-pressed={effects} onClick={toggleEffects} className="text-lime-200 px-2 py-1 rounded border border-white/20">Effects {effects ? 'on' : 'off'}</button>
       </div>
       {storageFailed && <div role="alert" className="text-center text-xs bg-amber-900 text-white p-2">Session storage is unavailable. Keep this tab open to retain your match.</div>}
@@ -129,7 +129,7 @@ export default function App() {
       {state.phase === 'setup' && <SetupScreen onStart={startGame} onHome={() => onJump('home')} hasMatch={!!state.gameId}
         initial={{ player1Name: state.player1.name === 'Player 1' ? '' : state.player1.name,
           player2Name: state.player2.name === 'Player 2' ? '' : state.player2.name, judgeMode: state.judgeMode,
-          targetPoints: state.targetPoints, defenseEnabled: state.defenseEnabled }} />}
+          targetPoints: state.targetPoints, categoryMode: state.categoryMode, defenseEnabled: state.defenseEnabled }} />}
       {state.phase === 'prompt' && <PromptScreen state={state} onSelect={(p: Prompt) => commit(s => roundToken(s) === token ? choosePrompt(s, p) : s)}
         onStartPicking={() => commit(s => roundToken(s) === token ? lockCategory(s) : s)} onVeto={(key: PlayerKey) => commit(s => roundToken(s) === token ? vetoCategory(s,key) : s)} onJump={onJump} />}
       {state.phase === 'pick' && <PickScreen key={token} state={state}

@@ -200,6 +200,7 @@ export default function PickScreen({
           <header className="pick-prompt-strip">
             <div className="pick-prompt-meta"><span className="pick-live-mark">SONG SELECTION</span><span>{state.prompt.kind} · Round {state.round}</span></div>
             <h1 className="font-display pick-prompt-title">{state.prompt.text}</h1>
+            {state.categoryMode === 'single' && <p className="text-[11px] mt-1 font-bold text-lime-200 uppercase tracking-wider">Single category · Locked for this match</p>}
           </header>
 
           {bothLocked && <div className="pick-intermission text-center">
@@ -391,7 +392,7 @@ export default function PickScreen({
                       {OTHER_POWER_UPS.map(kind => <LifelineCard
                         key={kind} kind={kind} remaining={state.lifelines[kind][turn]}
                         enabled={kind !== 'songSwap' && kind !== 'categoryVeto'}
-                        blockedText={kind === 'songSwap' ? 'Available after both picks lock' : kind === 'categoryVeto' ? 'Available on a future unlocked category' : undefined}
+                        blockedText={kind === 'songSwap' ? 'Available after both picks lock' : kind === 'categoryVeto' ? (state.categoryMode === 'single' ? 'Category locked for this match' : 'Available on a future unlocked category') : undefined}
                         onActivate={() => { if (kind !== 'songSwap' && kind !== 'categoryVeto') activate(kind) }}
                       />)}
                     </div>
