@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { GameConfig } from '../gameState'
 import type { CategoryMode, JudgeMode } from '../types'
+import { unlockEffects } from '../lib/sound'
 import SceneBackground from './SceneBackground'
 import './LobbyScreen.css'
 
@@ -20,6 +21,7 @@ function readDraft(initial:GameConfig):GameConfig {
 export default function SetupScreen({onStart,onHome,hasMatch,initial=defaults}:{onStart:(config:GameConfig)=>void;onHome:()=>void;hasMatch:boolean;initial?:GameConfig}) {
   const [draft,setDraft]=useState(()=>readDraft(initial))
   const [advanced,setAdvanced]=useState(false)
+  const [audioReady,setAudioReady]=useState(false)
   const ready=!!draft.player1Name.trim() && !!draft.player2Name.trim()
   const set=<K extends keyof GameConfig>(key:K,value:GameConfig[K])=>setDraft(d=>({...d,[key]:value}))
   useEffect(()=>{try{sessionStorage.setItem('song-battle-setup',JSON.stringify(draft))}catch{/* unavailable */}},[draft])
@@ -47,6 +49,7 @@ export default function SetupScreen({onStart,onHome,hasMatch,initial=defaults}:{
           <button type="button" className="setup-advanced-toggle" aria-expanded={advanced} aria-controls="setup-advanced-panel" onClick={()=>setAdvanced(v=>!v)}><span>Advanced game settings</span><small>{draft.defenseEnabled?'Defense on':'Defense off'} · {advanced?'−':'+'}</small></button>
           {advanced && <div id="setup-advanced-panel"><button type="button" aria-pressed={draft.defenseEnabled} className="setup-defense" onClick={()=>set('defenseEnabled',!draft.defenseEnabled)}><span className="setup-switch" aria-hidden="true">{draft.defenseEnabled?'●':'○'}</span><span><strong>30-second defenses</strong><small>Each player gets a separate 30-second spotlight</small></span></button></div>}
         </section>
+        <section className="setup-options"><button type="button" className="glass-btn px-4 py-3 text-sm" aria-pressed={audioReady} onClick={()=>{unlockEffects();setAudioReady(true)}}>{audioReady?'Audio interaction enabled':'Enable game audio'}</button><p className="setup-option-note">This activates the game's audio context. Some browsers still require a tap on the video player.</p></section>
         {hasMatch&&<p className="setup-notice">You have a saved match. Starting a new one requires confirmation.</p>}
         <button type="submit" aria-label="Start Battle" disabled={!ready} className="lobby-primary setup-start">LET'S BATTLE <span aria-hidden="true">↗</span></button>
       </form>

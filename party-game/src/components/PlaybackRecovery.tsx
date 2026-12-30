@@ -1,3 +1,4 @@
+import { sameManualSelection } from '../lib/smartPlayback'
 import { useEffect, useRef, useState } from 'react'
 import { searchSongs, songEmbeddingLabel, songMatchLabel, rememberRejectedUpload, type SongResult } from '../lib/api'
 import type { PlaybackFailure, SongPick } from '../types'
@@ -74,7 +75,7 @@ export default function PlaybackRecovery({ original, current, progress, onRetry,
       const q=[original?.title,original?.artist].filter(Boolean).join(' ').slice(0,160)
       const data=await searchSongs(q,controller.signal,{alternatives:true,exclude:[...progress.failedVideoIds,...(current?.videoId?[current.videoId]:[])]})
       if(controller.signal.aborted)return
-      setResults(data.filter(item=>item.videoId!==current?.videoId&&!progress.failedVideoIds.includes(item.videoId)))
+      setResults(data.filter(item=>!!original&&sameManualSelection(original,item)&&item.videoId!==current?.videoId&&!progress.failedVideoIds.includes(item.videoId)))
       setSearched(true)
     }catch{
       if(!controller.signal.aborted)setSearched(true)
@@ -100,7 +101,7 @@ export default function PlaybackRecovery({ original, current, progress, onRetry,
 
   return <section className="rounded-2xl border border-white/15 bg-white/[.035] p-4 sm:p-6 space-y-4 text-left" aria-label="Playback recovery">
     {failure ? <div role="alert">
-      <h3 className="font-display text-xl font-bold text-amber-200">{reasons[failure.reason].title}{failure.code!==undefined&&<span className="text-xs text-white/50 ml-2">(error {failure.code})</span>}</h3>
+      <h3 className="font-display text-xl font-bold text-amber-200">{reasons[failure.reason].title}</h3>
       <p className="text-sm text-white/70 mt-2">{reasons[failure.reason].detail}</p>
     </div>:<div><h3 className="font-display text-xl font-bold text-white">No video linked to this pick</h3><p className="text-sm text-white/70 mt-2">You can search for an available upload of this song, or use a host-controlled preview. Your locked song stays the same.</p></div>}
     <div className="flex flex-wrap gap-2">
@@ -109,7 +110,7 @@ export default function PlaybackRecovery({ original, current, progress, onRetry,
       <button onClick={onExternal} className="glass-btn border border-amber-300/40 text-amber-200 px-4 py-3 font-bold">Play externally</button>
     </div>
     {searched&&<div className="space-y-3">
-      <p className="text-xs text-white/65">Choose only the same recording by the same artist. Not a new song or cover. Choosing another upload starts a fresh preview; the judge and locked pick stay unchanged.</p>
+      <p className="text-xs text-white/65">Choose only the same recording by the same artist. Not a new song or cover. Choosing another upload preserves listening time; the judge and locked pick stay unchanged.</p>
       {results.length ? <div className="space-y-2">{results.map(candidate=><div key={candidate.videoId} className="rounded-xl border border-white/10 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-bold break-words text-white">{candidate.title}</div>

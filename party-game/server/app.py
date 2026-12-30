@@ -11,10 +11,10 @@ from openai import OpenAI
 # directly. Keep both entrypoints working.
 if __package__:
     from .youtube_screening import YouTubeScreening, thumbnail_url, valid_region, valid_video_id
-    from .song_candidates import rank_candidates
+    from .song_candidates import rank_candidates, same_recording_candidate
 else:
     from youtube_screening import YouTubeScreening, thumbnail_url, valid_region, valid_video_id
-    from song_candidates import rank_candidates
+    from song_candidates import rank_candidates, same_recording_candidate
 
 DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "dist")
 
@@ -82,7 +82,7 @@ def health():
     })
 
 
-def _music_catalog_candidates(query):
+def _music_catalog_candidates(query, *, include_source=False):
     # Query both the recording catalog and video catalog. The song catalog
     # has stronger title/artist metadata; both still require official screening.
     results = []
@@ -91,12 +91,16 @@ def _music_catalog_candidates(query):
         try:
             rows = yt.search(query, filter=kind, limit=limit)
             if isinstance(rows, list):
-                results.extend(rows[:limit])
+                results.extend((kind, row) for row in rows[:limit])
         except Exception as exc:
             app.logger.warning("Song search upstream error (%s)", type(exc).__name__)
     mapped = []
-    for item in results:
+    for kind, item in results:
         if not isinstance(item, dict) or item.get("isAvailable") is False:
+            continue
+        # Do not silently promote explicitly non-catalog (UGC, podcast, etc.)
+        # videos to automatic replacements. This restriction is auto-only.
+        if include_source and item.get("videoType") not in (None, "MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV"):
             continue
         video_id, title = item.get("videoId"), item.get("title")
         if not valid_video_id(video_id) or not isinstance(title, str) or not title.strip():
@@ -113,6 +117,9 @@ def _music_catalog_candidates(query):
         mapped.append({
             "videoId": video_id, "title": title[:240], "artist": artists,
             "thumbnail": thumbnail_url(item.get("thumbnails")), "year": year,
+            **({"sourceKind": "album-audio" if item.get("videoType") == "MUSIC_VIDEO_TYPE_ATV" or
+                (kind == "songs" and item.get("videoType") is None and isinstance(item.get("album"), dict) and item["album"].get("name"))
+                else "catalog-song" if kind == "songs" else "catalog-video"} if include_source else {}),
         })
     return rank_candidates(query, mapped)
 
@@ -167,6 +174,46 @@ def search_songs():
         return jsonify(screened[:8])
     except Exception as exc:
         app.logger.warning("Song search metadata error (%s)", type(exc).__name__)
+        return jsonify([])
+
+
+@app.route("/api/playback-sources", methods=["GET"])
+def playback_sources():
+    """Prepare metadata-eligible, exact catalog matches for a locked recording.
+
+    Never auto-select supplemental search.list titles with no artist credit.
+    The official iframe remains authoritative for the user's actual playback.
+    """
+    title = request.args.get("title", "").strip()
+    artist = request.args.get("artist", "").strip()
+    if not title or not artist:
+        return jsonify([])
+    if len(title) > 240 or len(artist) > 240 or len(title) + len(artist) + 1 > 480:
+        return jsonify({"error": "Recording identity is too long."}), 400
+    region_arg = request.args.get("region")
+    region = region_arg.strip().upper() if region_arg is not None else None
+    if region is not None and not valid_region(region):
+        return jsonify({"error": "Region must be a two-letter country code."}), 400
+    exclude_raw = request.args.get("exclude", "")
+    excludes = exclude_raw.split(",") if exclude_raw else []
+    if len(excludes) > 32 or not all(valid_video_id(value) for value in excludes):
+        return jsonify({"error": "Invalid playback exclusion list."}), 400
+    if not youtube_screening.configured:
+        return jsonify([])
+    if not _allow_upstream("search"):
+        return jsonify([]), 429, {"Retry-After": "60"}
+    try:
+        canonical = [row for row in _music_catalog_candidates(f"{title} {artist}", include_source=True)
+                     if row["videoId"] not in excludes and same_recording_candidate(title, artist, row)]
+        screened = [row for row in youtube_screening.screen(canonical, region)
+                    if row.get("embeddability") == "eligible" and row.get("durationSeconds", 0) >= 30]
+        # Prefer catalog album audio over other song or video uploads. Unknown
+        # metadata and regional restrictions never become automatic candidates.
+        screened.sort(key=lambda row: ({"album-audio": 0, "catalog-song": 1, "catalog-video": 2}.get(row.get("sourceKind"), 3),
+                                       row["durationSeconds"] < 120))
+        return jsonify([{**row, "matchQuality": "close"} for row in screened[:5]])
+    except Exception as exc:
+        app.logger.warning("Playback source metadata error (%s)", type(exc).__name__)
         return jsonify([])
 
 
