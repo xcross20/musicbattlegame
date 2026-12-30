@@ -12,13 +12,17 @@ async function setup(page: Page, mode: 'AI Judge' | 'Human Judge' | 'Crowd Vote'
     return route.continue()
   })
   await page.goto('/')
+  await page.getByRole('button', {name:'Start a battle', exact:true}).click()
   await page.getByRole('textbox', { name: 'Player 1 name' }).fill('Immanuel')
   await page.getByRole('textbox', { name: 'Player 2 name' }).fill('Tiffy')
   await page.reload()
   await expect(page.getByRole('textbox', { name: 'Player 1 name' })).toHaveValue('Immanuel')
   await expect(page.getByRole('textbox', { name: 'Player 2 name' })).toHaveValue('Tiffy')
   await page.getByRole('button', { name: new RegExp(mode) }).click()
-  if (!defense) await page.getByRole('button', { name: /30-second defenses/ }).click()
+  if (!defense) {
+    await page.getByRole('button', {name:/Advanced game settings/}).click()
+    await page.getByRole('button', { name: /30-second defenses/ }).click()
+  }
   await page.getByRole('button', { name: 'Start Battle' }).click()
   await expect(page).toHaveURL(/#\/prompt/)
   await page.reload()

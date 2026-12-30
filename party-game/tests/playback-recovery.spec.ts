@@ -45,9 +45,11 @@ test('restricted preview recovers with an explicitly chosen version and host-tim
     ;(window as any).YT={Player:MockPlayer}
   })
   await page.goto('/')
+  await page.getByRole('button', {name:'Start a battle', exact:true}).click()
   await page.getByRole('textbox',{name:'Player 1 name'}).fill('Immanuel')
   await page.getByRole('textbox',{name:'Player 2 name'}).fill('Tiffy')
   await page.getByRole('button',{name:/AI Judge/}).click()
+  await page.getByRole('button',{name:/Advanced game settings/}).click()
   await page.getByRole('button',{name:/30-second defenses/}).click()
   await page.getByRole('button',{name:'Start Battle'}).click()
   await page.getByRole('button',{name:/Random draw/i}).click()

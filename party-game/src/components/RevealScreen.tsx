@@ -142,7 +142,7 @@ export default function RevealScreen({
         {stage==='matchup' && (
           <section className="glass-card-elevated text-center p-5 sm:p-8">
             <p className="text-lime-300 font-bold tracking-widest text-xs uppercase">Head-to-head matchup</p>
-            <h2 className="text-2xl sm:text-4xl font-display font-black mt-2">Make your case</h2>
+            <h2 className="text-2xl sm:text-4xl font-display font-black italic mt-2">Make your case</h2>
             <p className="text-sm text-white/65 my-3">Each player gets their own 30-second defense. The other player listens without interruption.</p>
             <button onClick={()=>setState(s=>beginDefense(s))} className="glass-btn bg-lime-300 text-black font-black px-6 py-3 w-full sm:w-auto">Start defenses →</button>
           </section>
@@ -411,7 +411,7 @@ function CrowdJudgePanel({
       <button
         onClick={() => leader && onAward(leader)}
         disabled={!leader}
-        className="glass-btn w-full py-4 text-base bg-gradient-to-r from-emerald-600 to-teal-600 text-white disabled:from-gray-700 disabled:to-gray-700 disabled:shadow-none"
+        className="glass-btn w-full py-4 text-base bg-lime-300 text-[#10170c] font-black disabled:bg-gray-700 disabled:text-white disabled:shadow-none"
       >
         {leader ? `Award the crowd — ${leader === 'p1' ? player1Name : player2Name}` : 'Dead heat — no winner'}
       </button>

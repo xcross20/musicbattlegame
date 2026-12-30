@@ -7,6 +7,7 @@ const fixture = (videoId: string, title: string, embeddability?: 'eligible' | 'u
 })
 async function setup(page: Page) {
   await page.goto('/')
+  await page.getByRole('button', {name:'Start a battle', exact:true}).click()
   await page.getByRole('textbox', { name: 'Player 1 name' }).fill('A')
   await page.getByRole('textbox', { name: 'Player 2 name' }).fill('B')
   await page.getByRole('button', { name: /Human Judge/ }).click()

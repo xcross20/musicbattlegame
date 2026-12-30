@@ -5,7 +5,7 @@ import GameNav from './GameNav'
 import { canonicalPrompt, canonicalPromptId, categoryLibrary, categorySearchableText, normalizeCategoryText } from '../lib/categoryLibrary'
 import type { GameState } from '../App'
 import type { Phase, PlayerKey, Prompt, PromptKind } from '../types'
-import LifelineCard from './LifelineCard'
+import { categoryTileLabel } from '../data/categoryDisplay'
 import './PromptScreen.css'
 
 const families: { name: string; kind: PromptKind; color: string; icon: string; description: string }[] = [
@@ -37,17 +37,21 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
   const [query, setQuery] = useState('')
   const [active, setActive] = useState('')
   const [busy, setBusy] = useState(false)
+  const [landed, setLanded] = useState('')
+  const [drawLanding, setDrawLanding] = useState(false)
+  const [vetoOpen, setVetoOpen] = useState<PlayerKey | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>()
+  const landedTimer = useRef<ReturnType<typeof setTimeout>>()
   const busyRef = useRef(false)
   const reducedMotion = useReducedMotion()
   const frozen = state.categoryLocked || state.locked.p1 || state.locked.p2 || state.roundWinner !== null
   const selectedId = state.promptSelected ? canonicalPrompt(state.prompt) : ''
   const used = useMemo(() => new Set(state.usedPromptIds.map(canonicalPromptId)), [state.usedPromptIds])
-  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(landedTimer.current) }, [])
 
   const available = seed.filter(p => !used.has(p.id) || p.id === selectedId)
   const term = normalizeCategoryText(query)
-  const matches = available.filter(p => !term || normalizeCategoryText(`${categorySearchableText(p)} ${families.find(f => f.kind === p.kind)?.name ?? ''}`).includes(term))
+  const matches = available.filter(p => !term || normalizeCategoryText(`${categoryTileLabel(p)} ${categorySearchableText(p)} ${families.find(f => f.kind === p.kind)?.name ?? ''}`).includes(term))
   const board = families.map(f => {
     const all = matches.filter(p => p.kind === f.kind)
     const full = expanded.includes(f.kind) || !!term
@@ -65,25 +69,40 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
   function choose(prompt: Prompt) {
     if (frozen || busyRef.current) return
     setActive('')
+    setLanded('')
     onSelect(prompt)
   }
   function draw() {
     if (!canDraw || busyRef.current) return
     busyRef.current = true
     setBusy(true)
+    setDrawLanding(false)
+    setLanded('')
+    clearTimeout(landedTimer.current)
     const winner = random(drawPool)
     let index = 0
+    let previous = ''
     const finish = () => {
       setActive('')
+      setLanded(winner.id)
+      setDrawLanding(false)
       onSelect(winner)
       busyRef.current = false
       setBusy(false)
+      landedTimer.current = setTimeout(() => setLanded(''), 900)
     }
     if (reducedMotion) { finish(); return }
     const tick = () => {
-      if (index++ >= 16) { finish(); return }
-      setActive(random(drawPool).id)
-      timer.current = setTimeout(tick, 50 + index * 10)
+      if (index++ >= 18) {
+        setActive(winner.id)
+        setDrawLanding(true)
+        timer.current = setTimeout(finish, 340)
+        return
+      }
+      const pool = drawPool.length > 1 ? drawPool.filter(p => p.id !== previous) : drawPool
+      previous = random(pool).id
+      setActive(previous)
+      timer.current = setTimeout(tick, 34 + Math.round(index ** 1.5 * 2.6))
     }
     tick()
   }
@@ -94,19 +113,55 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
   const allExpanded = expanded.length === families.length
   const empty = matches.length === 0
   const availableCount = categoryLibrary.filter(p => !used.has(p.id)).length
+  const playerName = (key: PlayerKey) => key === 'p1' ? state.player1.name : state.player2.name
+  const vetoRemaining = (key: PlayerKey) => state.lifelines.categoryVeto[key]
+
+  function vetoDetails(key: PlayerKey) {
+    return (
+      <div className="board-player-copy">
+        <strong title={playerName(key)}>{playerName(key)}</strong>
+        <button type="button"
+          className={`board-veto-toggle ${vetoRemaining(key) ? '' : 'board-veto-spent'}`}
+          aria-expanded={vetoOpen === key}
+          aria-controls="board-veto-details"
+          aria-label={`Veto details — ${playerName(key)}, ${vetoRemaining(key) ? '1 left' : 'used'}`}
+          onClick={() => setVetoOpen(prev => prev === key ? null : key)}
+        >
+          <span aria-hidden="true">↻</span> {vetoRemaining(key) ? '1 veto' : 'Veto used'} <span aria-hidden="true" className="board-veto-chevron">{vetoOpen === key ? '−' : '+'}</span>
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div className="relative min-h-screen battle-board">
       <SceneBackground />
-      <GameNav phase="prompt" onBack={() => onJump('setup')} onJump={onJump} p1Name={state.player1.name} p2Name={state.player2.name} p1Points={state.player1.points} p2Points={state.player2.points} round={state.round} />
+      <GameNav hideScore={true} phase="prompt" onBack={() => onJump('setup')} onJump={onJump} p1Name={state.player1.name} p2Name={state.player2.name} p1Points={state.player1.points} p2Points={state.player2.points} round={state.round} />
       <main className="battle-board-main relative z-10 mx-auto">
         <header className="board-header">
           <div className="board-kicker"><span className="board-live-dot" /> SONG BATTLE LIVE <span className="board-slash">/</span> ROUND {String(state.round).padStart(2, '0')}</div>
           <h1 className="font-display board-title">THE BATTLE <span>BOARD</span></h1>
-          <div className="board-scoreband">
-            <span className="board-player board-player-one"><strong>{state.player1.name}</strong><b>{state.player1.points}</b></span>
+          <div className="board-scoreband" role="group" aria-label="Match scoreboard">
+            <div className="board-player board-player-one">{vetoDetails('p1')}<b aria-label={`${state.player1.points} points`}>{state.player1.points}</b></div>
             <span className="board-versus">VS</span>
-            <span className="board-player board-player-two"><b>{state.player2.points}</b><strong>{state.player2.name}</strong></span>
+            <div className="board-player board-player-two"><b aria-label={`${state.player2.points} points`}>{state.player2.points}</b>{vetoDetails('p2')}</div>
+          </div>
+          {vetoOpen && <section id="board-veto-details" className="board-veto-details" aria-label={`${playerName(vetoOpen)} category veto details`}>
+            <div>
+              <h2>{playerName(vetoOpen)} · Category Veto</h2>
+              <p>{!vetoRemaining(vetoOpen) ? 'Used for this match.' : frozen ? 'This category is locked. Save your veto for a future round.' : !state.promptSelected ? 'Select a category first. Use this once per game to force a new draw.' : !canVeto ? 'No other category is available.' : 'Reject the selected category and draw a different one. Once per game.'}</p>
+            </div>
+            <button type="button"
+              className="board-secondary board-veto-action"
+              aria-label={`Category Veto — ${playerName(vetoOpen)}, ${vetoRemaining(vetoOpen) ? '1 available' : 'used'}`}
+              disabled={!canVeto || !vetoRemaining(vetoOpen)}
+              onClick={() => { setQuery(''); setLanded(''); onVeto(vetoOpen) }}
+            >{vetoRemaining(vetoOpen) ? '↻ Use veto' : 'Veto used'}</button>
+          </section>}
+          <div aria-live="polite" className="board-veto-feedback">
+            {(['p1', 'p2'] as const).flatMap(key => state.lifelineNotes[key]
+              .filter(note => note.startsWith('Category Veto'))
+              .map((note, idx) => <p key={key + idx}>{playerName(key)} · {note}</p>))}
           </div>
         </header>
 
@@ -120,34 +175,10 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
           <button type="button" className="board-secondary" disabled={busy || !!term} onClick={() => setExpanded(allExpanded ? [] : families.map(f => f.kind))}>{allExpanded ? 'Featured board' : 'All categories'}</button>
           <button type="button" className="board-primary board-draw" disabled={!canDraw} onClick={draw}>{busy ? 'DRAWING…' : '⚡ RANDOM DRAW'}</button>
         </div>
-        <motion.div layout={!reducedMotion} className="board-selection" aria-live="polite">
-          <div className="board-selection-copy"><span className="board-selection-label">{busy ? 'DRAW IN PROGRESS' : frozen ? 'LOCKED CATEGORY' : 'SELECTED CATEGORY'}</span><h2>{busy ? 'Finding your battleground…' : state.promptSelected ? state.prompt.text : 'Choose your battleground'}</h2>{!busy && state.prompt.hint && <p>{state.prompt.hint}</p>}</div>
-          <button type="button" className="board-primary board-lock" disabled={!state.promptSelected || busy} onClick={onStartPicking}>{frozen ? 'CONTINUE →' : 'LOCK IN →'}</button>
-        </motion.div>
-        <section className="lifeline-panel board-veto" aria-label="Category power-ups">
-          <div className="lifeline-heading">
-            <h2>⚡ Category power-ups</h2>
-            <span className="lifeline-count">{Number(state.lifelines.categoryVeto.p1) + Number(state.lifelines.categoryVeto.p2)} / 2 vetoes left</span>
-            <p>{frozen ? 'This round’s category is locked.' : state.promptSelected ? 'Reject the category to draw a different one.' : 'Choose a category to activate a veto.'}</p>
-          </div>
-          <div className="lifeline-grid">
-            {(['p1', 'p2'] as const).map(key => <LifelineCard key={key} kind="categoryVeto"
-              playerName={key === 'p1' ? state.player1.name : state.player2.name}
-              remaining={state.lifelines.categoryVeto[key]}
-              enabled={canVeto}
-              onActivate={() => { setQuery(''); onVeto(key) }}
-              blockedText={frozen ? 'Category locked' : !state.promptSelected ? 'Choose a category first' : !canVeto ? 'No alternative category' : undefined} />)}
-          </div>
-        </section>
-        <div aria-live="polite" className="board-veto-feedback">
-          {(['p1', 'p2'] as const).flatMap(key => state.lifelineNotes[key]
-            .filter(note => note.startsWith('Category Veto'))
-            .map((note, idx) => <p key={key + idx}>{key === 'p1' ? state.player1.name : state.player2.name} · {note}</p>))}
-        </div>
         <div className="board-meta" aria-live="polite"><span>{term ? `${matches.length} results` : `${availableCount} unused categories`}</span><span>{frozen ? 'Category locked · Round in progress' : 'Choose a tile or let fate decide'}</span></div>
 
         {empty ? <section className="board-empty" role="status"><h2>{term ? 'No categories match' : 'Every category has been played'}</h2><p>{term ? 'Try a different search.' : 'Start a new match to reset the board.'}</p>{term && <button className="board-secondary" onClick={() => setQuery('')}>Clear search</button>}</section> : (
-          <div className="board-families" aria-busy={busy}>
+          <div className={`board-families ${busy ? 'board-drawing' : ''} ${drawLanding ? 'board-draw-landing' : ''}`} aria-busy={busy}>
             {board.filter(f => !term || f.all.length > 0).map(f => (
               <section key={f.kind} className="board-family" style={{ '--family-accent': f.color } as CSSProperties} aria-label={f.name}>
                 <div className="board-family-head">
@@ -158,8 +189,8 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
                   {f.tiles.map(p => {
                     const selected = selectedId === p.id
                     const highlighted = busy ? active === p.id : selected
-                    return <button type="button" key={p.id} disabled={busy || frozen} aria-pressed={selected} onClick={() => choose(p)} className={`board-tile ${highlighted ? 'board-tile-active' : ''}`}>
-                      <span>{p.text}</span>{selected && !busy && <span className="board-tile-check" aria-hidden="true">✓</span>}
+                    return <button type="button" key={p.id} disabled={busy || frozen} aria-pressed={selected} onClick={() => choose(p)} title={p.text} className={`board-tile ${highlighted ? 'board-tile-active' : ''} ${landed === p.id && !busy ? 'board-tile-landed' : ''}`}>
+                      <span className="board-tile-label">{categoryTileLabel(p)}</span>{selected && !busy && <span className="board-tile-check" aria-hidden="true">✓</span>}
                     </button>
                   })}
                   {f.tiles.length === 0 && <p className="board-no-tiles">All played</p>}
@@ -169,6 +200,15 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
             ))}
           </div>
         )}
+        <div className="board-selection" aria-live="polite">
+          <div className="board-selection-copy">
+            <span className="board-selection-label">{busy ? 'DRAW IN PROGRESS' : frozen ? 'LOCKED CATEGORY' : 'SELECTED CATEGORY'}</span>
+            <h2>{busy ? (drawLanding ? 'The battleground is chosen…' : 'Finding your battleground…') : state.promptSelected ? state.prompt.text : 'Choose your battleground'}</h2>
+            {!busy && state.prompt.hint && <p>{state.prompt.hint}</p>}
+          </div>
+          <motion.button whileTap={reducedMotion ? undefined : { scale: .97 }} type="button"
+            className="board-primary board-lock" disabled={!state.promptSelected || busy} onClick={onStartPicking}>{frozen ? 'CONTINUE →' : 'LOCK IN →'}</motion.button>
+        </div>
       </main>
     </div>
   )

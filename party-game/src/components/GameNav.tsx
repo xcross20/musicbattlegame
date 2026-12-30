@@ -19,6 +19,7 @@ export default function GameNav({
   p1Points,
   p2Points,
   round,
+  hideScore = false,
 }: {
   phase: Phase
   onBack?: () => void
@@ -28,6 +29,7 @@ export default function GameNav({
   p1Points: number
   p2Points: number
   round: number
+  hideScore?: boolean
 }) {
   const currentIndex = ORDER.indexOf(phase)
   const showBack = currentIndex > 0 && onBack
@@ -70,14 +72,14 @@ export default function GameNav({
           })}
         </div>
 
-        <div className="game-nav-score shrink-0 text-right">
+        {!hideScore && <div className="game-nav-score shrink-0 text-right">
           <div className="text-[9px] uppercase tracking-[0.14em] text-white/30">R{round}</div>
           <div className="text-[11px] font-semibold tabular-nums">
             <span className="text-blue-400">{p1Name.split(' ')[0]} {p1Points}</span>
             <span className="text-white/25"> – </span>
             <span className="text-pink-400">{p2Points} {p2Name.split(' ')[0]}</span>
           </div>
-        </div>
+        </div>}
       </div>
     </nav>
   )

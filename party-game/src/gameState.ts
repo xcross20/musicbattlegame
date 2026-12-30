@@ -85,7 +85,7 @@ const freshLifelines = (): LifelineFlags => ({
 })
 export function freshGame(): GameState {
   return {
-    schemaVersion: 2, gameId: null, phase: 'setup', player1: { name: 'Player 1', points: 0 },
+    schemaVersion: 2, gameId: null, phase: 'home', player1: { name: 'Player 1', points: 0 },
     player2: { name: 'Player 2', points: 0 }, judgeMode: 'ai', targetPoints: 2,
     defenseEnabled: true, round: 1, prompt: placeholder, promptSelected: false,
     categoryLocked: false, usedPromptIds: [], picks: { p1: null, p2: null },
@@ -99,7 +99,7 @@ export function makeGame(config: GameConfig): GameState {
     phase: 'prompt', player1: { name: config.player1Name, points: 0 }, player2: { name: config.player2Name, points: 0 },
     judgeMode: config.judgeMode, targetPoints: config.targetPoints, defenseEnabled: config.defenseEnabled }
 }
-export const phases: Phase[] = ['setup','prompt','pick','reveal','winner']
+export const phases: Phase[] = ['home','setup','prompt','pick','reveal','winner']
 export function furthest(s: GameState): Phase {
   if (!s.gameId) return 'setup'
   if (s.roundWinner !== null) return 'winner'
@@ -122,7 +122,7 @@ export function restoreGame(raw: string | null): GameState {
     const base = freshGame()
     const legacy = !Object.prototype.hasOwnProperty.call(saved, 'gameId')
     const result: GameState = { ...base, ...saved,
-      gameId: legacy && (saved.phase !== 'setup' || saved.promptSelected || saved.round > 1) ? 'migrated-' + Date.now() : saved.gameId ?? null,
+      gameId: legacy && ((saved.phase !== 'setup' && saved.phase !== 'home') || saved.promptSelected || saved.round > 1) ? 'migrated-' + Date.now() : saved.gameId ?? null,
       categoryLocked: saved.categoryLocked ?? (saved.phase === 'pick' || saved.locked.p1 || saved.locked.p2),
       schemaVersion: 2,
       lifelines: { ...freshLifelines(), ...saved.lifelines },
