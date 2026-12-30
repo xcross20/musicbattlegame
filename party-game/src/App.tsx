@@ -1,218 +1,141 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import SceneBackground from './components/SceneBackground'
 import PromptScreen from './components/PromptScreen'
 import PickScreen from './components/PickScreen'
 import RevealScreen from './components/RevealScreen'
 import WinnerScreen from './components/WinnerScreen'
-import type {
-  JudgeMode,
-  LifelineFlags,
-  Phase,
-  PlayerKey,
-  PlayerState,
-  Prompt,
-  RoundWinner,
-  SongPick,
-} from './types'
+import { judgeWithAi, pickLabel } from './lib/api'
+import { playEffect, unlockEffects } from './lib/sound'
+import { activePlayer, canVisit, choosePrompt, closeDefense, freshGame, furthest, lockCategory, lockPick, makeGame, navigate, nextRound, recordAward, restoreGame, roundToken, STORAGE_KEY } from './gameState'
+import type { GameState, GameConfig } from './gameState'
+import type { Phase, Prompt, RoundWinner, JudgeMode } from './types'
+export type { GameState } from './gameState'
 
-export interface GameState {
-  phase: Phase
-  player1: PlayerState
-  player2: PlayerState
-  judgeMode: JudgeMode
-  targetPoints: number
-  defenseEnabled: boolean
-  round: number
-  prompt: Prompt
-  promptSelected: boolean
-  usedPromptIds: string[]
-  picks: Record<PlayerKey, SongPick | null>
-  locked: Record<PlayerKey, boolean>
-  lifelines: LifelineFlags
-  doubled: Record<PlayerKey, boolean>
-  roundWinner: RoundWinner | null
-  champion: PlayerKey | null
-}
-
-const PLACEHOLDER_PROMPT: Prompt = {
-  id: 'none',
-  text: 'Pick a category',
-  kind: 'mood',
-}
-
-const emptyLifelines: LifelineFlags = {
-  timeOut: { p1: true, p2: true },
-  songSwap: { p1: true, p2: true },
-  doubleDown: { p1: true, p2: true },
-}
-
-const initialState: GameState = {
-  phase: 'setup',
-  player1: { name: 'Player 1', points: 0 },
-  player2: { name: 'Player 2', points: 0 },
-  judgeMode: 'ai',
-  targetPoints: 2,
-  defenseEnabled: true,
-  round: 1,
-  prompt: PLACEHOLDER_PROMPT,
-  promptSelected: false,
-  usedPromptIds: [],
-  picks: { p1: null, p2: null },
-  locked: { p1: false, p2: false },
-  lifelines: emptyLifelines,
-  doubled: { p1: false, p2: false },
-  roundWinner: null,
-  champion: null,
+const phaseHash = (phase: Phase) => '#/' + phase
+function readStored() {
+  try {
+    const saved = restoreGame(sessionStorage.getItem(STORAGE_KEY))
+    const requested = location.hash.slice(2)
+    return canVisit(saved, requested) ? navigate(saved, requested) : saved
+  } catch { return freshGame() }
 }
 
 export default function App() {
-  const [state, setState] = useState<GameState>(initialState)
-
-  const startGame = (config: {
-    player1Name: string
-    player2Name: string
-    judgeMode: JudgeMode
-    targetPoints: number
-    defenseEnabled: boolean
-  }) => {
-    setState({
-      ...initialState,
-      phase: 'prompt',
-      player1: { name: config.player1Name, points: 0 },
-      player2: { name: config.player2Name, points: 0 },
-      judgeMode: config.judgeMode,
-      targetPoints: config.targetPoints,
-      defenseEnabled: config.defenseEnabled,
-      prompt: PLACEHOLDER_PROMPT,
-      promptSelected: false,
-    })
+  const [state, renderState] = useState<GameState>(readStored)
+  const live = useRef(state)
+  const [storageFailed, setStorageFailed] = useState(false)
+  const requested = useRef<string | null>(null)
+  const [effects, setEffects] = useState(() => { try { return sessionStorage.getItem('song-battle-effects') === 'on' } catch { return false } })
+  const previousPhase = useRef(state.phase)
+  useEffect(() => {
+    if (effects && previousPhase.current !== state.phase) playEffect(state.phase === 'winner' ? 'victory' : state.phase === 'reveal' ? 'reveal' : 'click')
+    previousPhase.current = state.phase
+  }, [state.phase, effects])
+  useEffect(() => {
+    if (!effects) return
+    const unlock = () => unlockEffects()
+    window.addEventListener('pointerdown', unlock, { once: true })
+    return () => window.removeEventListener('pointerdown', unlock)
+  }, [effects])
+  const toggleEffects = () => {
+    if (!effects) unlockEffects()
+    setEffects(!effects)
+    try { sessionStorage.setItem('song-battle-effects', !effects ? 'on' : 'off') } catch { /* unavailable */ }
   }
 
-  const selectPrompt = (prompt: Prompt) => {
-    setState(s => ({
-      ...s,
-      prompt,
-      promptSelected: true,
-      usedPromptIds: s.usedPromptIds.includes(prompt.id)
-        ? s.usedPromptIds
-        : [...s.usedPromptIds, prompt.id],
-    }))
-  }
-
-  const startPicking = () =>
-    setState(s => (s.promptSelected ? { ...s, phase: 'pick' } : s))
-
-  const jumpTo = (phase: Phase) => {
-    setState(s => {
-      if (phase === s.phase) return s
-      if (phase === 'setup') return { ...s, phase: 'setup' }
-      if (phase === 'prompt') {
-        return {
-          ...s,
-          phase: 'prompt',
-          picks: { p1: null, p2: null },
-          locked: { p1: false, p2: false },
-        }
+  // One synchronous transaction per state change: save the complete session before
+  // navigation, and prevent delayed/repeated callbacks from overwriting it.
+  const commit = useCallback((action: React.SetStateAction<GameState>, historyMode: 'push' | 'replace' | 'none' = 'push') => {
+    const previous = live.current
+    const next = typeof action === 'function' ? action(previous) : action
+    live.current = next
+    try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next)) } catch { setStorageFailed(true) }
+    if (next !== previous) renderState(next)
+    if (historyMode !== 'none') {
+      const hash = phaseHash(next.phase)
+      if (location.hash !== hash || roundToken(previous) !== roundToken(next)) {
+        const mode = historyMode === 'replace' ? 'replaceState' : 'pushState'
+        history[mode]({ songBattle: roundToken(next), phase: next.phase }, '', hash)
       }
-      if (phase === 'pick') {
-        if (!s.promptSelected) return s
-        return { ...s, phase: 'pick', picks: { p1: null, p2: null } }
-      }
-      if (phase === 'reveal') {
-        if (!s.picks.p1 && !s.picks.p2) return s
-        return { ...s, phase: 'reveal' }
-      }
-      if (phase === 'winner' && s.roundWinner == null) return s
-      return { ...s, phase }
-    })
-  }
-
-  const startReveal = useCallback((picks: Record<PlayerKey, SongPick | null>) => {
-    setState(s => ({ ...s, phase: 'reveal', picks }))
+    }
   }, [])
 
-  const awardRound = (winner: RoundWinner) => {
-    setState(s => {
-      let p1 = s.player1.points
-      let p2 = s.player2.points
-      if (winner === 'p1') p1 += s.doubled.p1 ? 2 : 1
-      else if (winner === 'p2') p2 += s.doubled.p2 ? 2 : 1
-      const champion: PlayerKey | null =
-        p1 >= s.targetPoints ? 'p1' : p2 >= s.targetPoints ? 'p2' : null
-      return {
-        ...s,
-        phase: 'winner',
-        roundWinner: winner,
-        champion,
-        player1: { ...s.player1, points: p1 },
-        player2: { ...s.player2, points: p2 },
-      }
-    })
-  }
+  useLayoutEffect(() => {
+    // On reload the saved round is authoritative. Back/forward changes only the
+    // view of the current round, never the game or its awarded points.
+    const requested = location.hash.slice(2)
+    if (canVisit(live.current, requested)) commit(s => navigate(s, requested), 'replace')
+    history.replaceState({ songBattle: roundToken(live.current), phase: live.current.phase }, '', phaseHash(live.current.phase))
+    const pop = () => {
+      const target = location.hash.slice(2)
+      const current = live.current
+      const phase = canVisit(current, target) ? target : furthest(current)
+      commit(s => navigate(s, phase), 'replace')
+    }
+    window.addEventListener('popstate', pop)
+    return () => window.removeEventListener('popstate', pop)
+  }, [commit])
 
-  const nextRound = () => {
-    setState(s => ({
-      ...s,
-      phase: 'prompt',
-      round: s.round + 1,
-      prompt: PLACEHOLDER_PROMPT,
-      promptSelected: false,
-      picks: { p1: null, p2: null },
-      locked: { p1: false, p2: false },
-      doubled: { p1: false, p2: false },
-      roundWinner: null,
-      champion: null,
-    }))
-  }
+  // Absolute pick/defend deadlines are not reset by a view change or refresh.
+  useEffect(() => {
+    const deadline = state.pickDeadline
+    if (deadline === null) return
+    const token = roundToken(state)
+    const key = activePlayer(state)
+    const expire = () => commit(s => roundToken(s) === token && s.pickDeadline === deadline && Date.now() >= deadline ? lockPick(s, key) : s)
+    const timer = window.setTimeout(expire, Math.max(0, deadline - Date.now()))
+    return () => clearTimeout(timer)
+  }, [state.gameId, state.round, state.pickDeadline, commit])
+  useEffect(() => {
+    if (state.reveal.stage !== 'defend' || state.reveal.defendDeadline === null) return
+    const token = roundToken(state)
+    const deadline = state.reveal.defendDeadline
+    const timer = window.setTimeout(() => commit(s => roundToken(s) === token ? closeDefense(s) : s), Math.max(0, deadline - Date.now()))
+    return () => clearTimeout(timer)
+  }, [state.gameId, state.round, state.reveal.stage, state.reveal.defendDeadline, commit])
 
-  const playAgain = () => setState({ ...initialState, phase: 'setup' })
+  // AI prefetch is owned by the round, not a mounted reveal screen.
+  useEffect(() => {
+    const token = roundToken(state)
+    if (state.judgeMode !== 'ai' || !state.locked.p1 || !state.locked.p2 ||
+        state.roundWinner !== null || state.reveal.verdict || state.reveal.judgeError || requested.current === token) return
+    requested.current = token
+    const p = state.prompt
+    judgeWithAi({ promptText: p.text, promptKind: p.kind, yearFrom: p.yearFrom, yearTo: p.yearTo, hint: p.hint,
+      song1: pickLabel(state.picks.p1), song2: pickLabel(state.picks.p2),
+      song1Year: state.picks.p1?.year, song2Year: state.picks.p2?.year,
+      player1Name: state.player1.name, player2Name: state.player2.name })
+      .then(verdict => commit(s => roundToken(s) === token ? { ...s, reveal: { ...s.reveal, verdict } } : s))
+      .catch(() => commit(s => roundToken(s) === token ? { ...s, reveal: { ...s.reveal, judgeError: 'AI judge unavailable. You can award this round manually.' } } : s))
+  }, [state.gameId, state.round, state.locked.p1, state.locked.p2, state.judgeMode, state.reveal.verdict, state.reveal.judgeError, state.roundWinner, commit])
+
+  const token = roundToken(state)
+  const onJump = (phase: Phase) => commit(s => navigate(s, phase))
+  const startGame = (config: GameConfig) => {
+    if (live.current.gameId && !window.confirm('Start a new match? This discards your current match.')) return
+    commit(makeGame(config))
+  }
 
   return (
     <div className="min-h-screen bg-[#0f0a1e] text-white">
-      {state.phase === 'setup' && (
-        <SetupScreen
-          onStart={startGame}
-          initial={{
-            player1Name: state.player1.name === 'Player 1' ? '' : state.player1.name,
-            player2Name: state.player2.name === 'Player 2' ? '' : state.player2.name,
-            judgeMode: state.judgeMode,
-            targetPoints: state.targetPoints,
-            defenseEnabled: state.defenseEnabled,
-          }}
-        />
-      )}
-      {state.phase === 'prompt' && (
-        <PromptScreen
-          state={state}
-          onSelect={selectPrompt}
-          onStartPicking={startPicking}
-          onJump={jumpTo}
-        />
-      )}
-      {state.phase === 'pick' && (
-        <PickScreen
-          key={`${state.round}-${state.prompt.id}`}
-          state={state}
-          setState={setState}
-          onLocked={startReveal}
-          onJump={jumpTo}
-        />
-      )}
-      {state.phase === 'reveal' && (
-        <RevealScreen
-          state={state}
-          onAward={awardRound}
-          onJump={jumpTo}
-        />
-      )}
-      {state.phase === 'winner' && (
-        <WinnerScreen
-          state={state}
-          onNextRound={nextRound}
-          onPlayAgain={playAgain}
-          onJump={jumpTo}
-        />
-      )}
+      <div className="relative z-30 flex items-center justify-between px-4 py-2 bg-[#0b101c] border-b border-white/10 text-[10px] tracking-widest uppercase">
+        <span className="font-bold text-white/60">Song Battle · V2</span>
+        <button type="button" aria-pressed={effects} onClick={toggleEffects} className="text-lime-200 px-2 py-1 rounded border border-white/20">Effects {effects ? 'on' : 'off'}</button>
+      </div>
+      {storageFailed && <div role="alert" className="text-center text-xs bg-amber-900 text-white p-2">Session storage is unavailable. Keep this tab open to retain your match.</div>}
+      {state.phase === 'setup' && <SetupScreen onStart={startGame} resume={state.gameId ? () => onJump(furthest(state)) : undefined}
+        initial={{ player1Name: state.player1.name === 'Player 1' ? '' : state.player1.name,
+          player2Name: state.player2.name === 'Player 2' ? '' : state.player2.name, judgeMode: state.judgeMode,
+          targetPoints: state.targetPoints, defenseEnabled: state.defenseEnabled }} />}
+      {state.phase === 'prompt' && <PromptScreen state={state} onSelect={(p: Prompt) => commit(s => roundToken(s) === token ? choosePrompt(s, p) : s)}
+        onStartPicking={() => commit(s => roundToken(s) === token ? lockCategory(s) : s)} onJump={onJump} />}
+      {state.phase === 'pick' && <PickScreen key={token} state={state}
+        setState={action => commit(s => roundToken(s) === token ? (typeof action === 'function' ? action(s) : action) : s)} onJump={onJump} />}
+      {state.phase === 'reveal' && <RevealScreen key={token} state={state}
+        setState={action => commit(s => roundToken(s) === token ? (typeof action === 'function' ? action(s) : action) : s)}
+        onAward={(winner: RoundWinner) => commit(s => recordAward(s, winner, token))} onJump={onJump} />}
+      {state.phase === 'winner' && <WinnerScreen state={state} onNextRound={() => commit(s => nextRound(s, token))}
+        onPlayAgain={() => commit(s => roundToken(s) === token && s.champion !== null ? freshGame() : s)} onJump={onJump} />}
     </div>
   )
 }
@@ -221,7 +144,9 @@ export default function App() {
 function SetupScreen({
   onStart,
   initial,
+  resume,
 }: {
+  resume?: () => void
   onStart: (config: {
     player1Name: string
     player2Name: string
@@ -237,12 +162,21 @@ function SetupScreen({
     defenseEnabled: boolean
   }
 }) {
-  const [player1Name, setPlayer1Name] = useState(initial?.player1Name ?? '')
-  const [player2Name, setPlayer2Name] = useState(initial?.player2Name ?? '')
-  const [judgeMode, setJudgeMode] = useState<JudgeMode>(initial?.judgeMode ?? 'ai')
-  const [targetPoints, setTargetPoints] = useState(initial?.targetPoints ?? 2)
-  const [defenseEnabled, setDefenseEnabled] = useState(initial?.defenseEnabled ?? true)
+  const [draft] = useState(() => {
+    if (resume) return initial
+    try { return JSON.parse(sessionStorage.getItem('song-battle-setup') || 'null') || initial } catch { return initial }
+  })
+  const [player1Name, setPlayer1Name] = useState<string>(draft?.player1Name ?? '')
+  const [player2Name, setPlayer2Name] = useState<string>(draft?.player2Name ?? '')
+  const [judgeMode, setJudgeMode] = useState<JudgeMode>(draft?.judgeMode ?? 'ai')
+  const [targetPoints, setTargetPoints] = useState<number>(draft?.targetPoints ?? 2)
+  const [defenseEnabled, setDefenseEnabled] = useState<boolean>(draft?.defenseEnabled ?? true)
 
+  useEffect(() => {
+    if (!resume) {
+      try { sessionStorage.setItem('song-battle-setup', JSON.stringify({ player1Name, player2Name, judgeMode, targetPoints, defenseEnabled })) } catch { /* unavailable */ }
+    }
+  }, [player1Name, player2Name, judgeMode, targetPoints, defenseEnabled, resume])
   const ready = player1Name.trim().length > 0 && player2Name.trim().length > 0
 
   const judges: { id: JudgeMode; label: string; sub: string; icon: string; accent: string }[] = [
@@ -297,6 +231,7 @@ function SetupScreen({
         </div>
 
         <div className="glass-card-elevated p-6 sm:p-8 space-y-6">
+          {resume && <button onClick={resume} className="glass-btn w-full py-4 bg-lime-300 text-black font-black">Resume current match →</button>}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[10px] font-medium text-white/45 uppercase tracking-[0.15em] mb-2">
@@ -310,7 +245,7 @@ function SetupScreen({
                   type="text"
                   value={player1Name}
                   onChange={e => setPlayer1Name(e.target.value)}
-                  placeholder="Name"
+                  placeholder="Name" aria-label="Player 1 name" maxLength={60}
                   className="w-full pl-11 pr-3 py-3 glass-input text-white placeholder-white/25 text-sm"
                 />
               </div>
@@ -327,7 +262,7 @@ function SetupScreen({
                   type="text"
                   value={player2Name}
                   onChange={e => setPlayer2Name(e.target.value)}
-                  placeholder="Name"
+                  placeholder="Name" aria-label="Player 2 name" maxLength={60}
                   className="w-full pl-11 pr-3 py-3 glass-input text-white placeholder-white/25 text-sm"
                 />
               </div>
@@ -428,7 +363,7 @@ function SetupScreen({
             disabled={!ready}
             className="glass-btn w-full py-4 text-base bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-glow-purple disabled:shadow-none disabled:from-gray-700 disabled:to-gray-700"
           >
-            Start Battle
+            {resume ? "Start New Battle" : "Start Battle"}
           </button>
         </div>
       </div>

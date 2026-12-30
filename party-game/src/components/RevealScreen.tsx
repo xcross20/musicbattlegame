@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
 import Countdown from './Countdown'
+import PreviewPlayer from './PreviewPlayer'
 import GameNav from './GameNav'
-import { judgeWithAi } from '../lib/api'
+import { advanceReveal, closeDefense, firstReveal, updatePlayback } from '../gameState'
 import type { GameState } from '../App'
 import type { AiVerdict, Phase, PlayerKey, RoundWinner, SongPick } from '../types'
-import { DEFEND_SECONDS } from '../types'
+
 
 const ACCENTS: Record<PlayerKey, { text: string; ring: string; soft: string; border: string }> = {
   p1: { text: 'text-blue-400', ring: 'border-blue-400/30', soft: 'bg-blue-500/10', border: 'rgba(96,165,250,0.2)' },
@@ -22,58 +23,22 @@ export default function RevealScreen({
   state,
   onAward,
   onJump,
+  setState,
 }: {
   state: GameState
+  setState: React.Dispatch<React.SetStateAction<GameState>>
   onAward: (winner: RoundWinner) => void
   onJump: (phase: Phase) => void
 }) {
-  const [stage, setStage] = useState<'reveal' | 'defend' | 'judge'>('reveal')
-  const [defendDeadline, setDefendDeadline] = useState(() => Date.now() + DEFEND_SECONDS * 1000)
-  const [verdict, setVerdict] = useState<AiVerdict | null>(null)
-  const [judgeError, setJudgeError] = useState<string | null>(null)
-  const [judging, setJudging] = useState(false)
-  const [crowdVotes, setCrowdVotes] = useState<Record<PlayerKey, number>>({ p1: 0, p2: 0 })
-  const requestedRef = useRef(false)
-
+  const { stage, solo, defendDeadline, verdict, judgeError, crowdVotes } = state.reveal
+  const first = firstReveal(state.round)
+  const progress = state.reveal.playback[solo]
+  const soloPick = state.picks[solo]
   const song1 = state.picks.p1
   const song2 = state.picks.p2
-
-  /* AI judging starts as soon as the round is revealed so the verdict is
-     ready by the time the players have defended their picks. */
-  useEffect(() => {
-    if (state.judgeMode !== 'ai' || requestedRef.current) return
-    requestedRef.current = true
-    setJudging(true)
-    judgeWithAi({
-      promptText: state.prompt.text,
-      promptKind: state.prompt.kind,
-      yearFrom: state.prompt.yearFrom,
-      yearTo: state.prompt.yearTo,
-      hint: state.prompt.hint,
-      song1: display(song1),
-      song2: display(song2),
-      song1Year: song1?.year,
-      song2Year: song2?.year,
-      player1Name: state.player1.name,
-      player2Name: state.player2.name,
-    })
-      .then(setVerdict)
-      .catch(err => setJudgeError(err.message || 'AI judge failed'))
-      .finally(() => setJudging(false))
-  }, [state.judgeMode, state.prompt, song1, song2, state.player1.name, state.player2.name])
-
-  useEffect(() => {
-    if (stage !== 'reveal') return
-    const id = setTimeout(() => {
-      if (state.defenseEnabled) {
-        setDefendDeadline(Date.now() + DEFEND_SECONDS * 1000)
-        setStage('defend')
-      } else {
-        setStage('judge')
-      }
-    }, 1400)
-    return () => clearTimeout(id)
-  }, [stage, state.defenseEnabled])
+  const judging = state.judgeMode === 'ai' && !verdict && !judgeError
+  const advance = (skipped = false) => setState(s => advanceReveal(s, solo, skipped))
+  const endDefense = () => setState(closeDefense)
 
   const crowdLeader = useMemo(() => {
     if (crowdVotes.p1 === crowdVotes.p2) return null
@@ -85,7 +50,7 @@ export default function RevealScreen({
       <SceneBackground />
       <GameNav
         phase="reveal"
-        onBack={() => onJump('prompt')}
+        onBack={() => onJump('pick')}
         onJump={onJump}
         p1Name={state.player1.name}
         p2Name={state.player2.name}
@@ -106,19 +71,31 @@ export default function RevealScreen({
         </div>
 
         {stage === 'reveal' && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="text-center py-10"
-          >
-            <div className="text-[11px] uppercase tracking-[0.3em] text-white/30 mb-3">Reveal</div>
-            <div className="font-display text-3xl font-bold gradient-text-hero">Both picks are in.</div>
-            <div className="text-sm text-white/40 mt-2">Here they come.</div>
-          </motion.div>
+          <motion.section key={solo} initial={{opacity:0,scale:.96}} animate={{opacity:1,scale:1}} className="text-center p-4 sm:p-8 rounded-2xl border border-white/20 bg-black/40 shadow-2xl">
+            <p className="text-lime-300 font-bold tracking-[.25em] text-xs">THE REVEAL / {solo===first?'01':'02'}</p>
+            <h2 className={`font-display text-3xl sm:text-5xl font-black italic mt-3 ${ACCENTS[solo].text}`}>{solo==='p1'?state.player1.name:state.player2.name}</h2>
+            <h3 className="text-2xl sm:text-4xl font-black mt-4 break-words">{soloPick?.title || 'No pick'}</h3>
+            <p className="text-white/60 mb-5">{soloPick?.artist}</p>
+            {soloPick?.videoId ? <>
+              <PreviewPlayer key={solo} videoId={soloPick.videoId} seconds={progress.remaining} position={progress.position}
+                onProgress={(remaining,position)=>setState(s=>updatePlayback(s,solo,remaining,position))}
+                onDone={()=>advance()} onSkip={()=>advance(true)} />
+              <div className="text-4xl font-black tabular-nums mt-4" aria-live="off">{Math.ceil(progress.remaining)}s</div>
+              <div className="text-xs text-white/50">Verified playback remaining</div>
+              <div role="progressbar" aria-label="Preview playback" aria-valuemin={0} aria-valuemax={30} aria-valuenow={Math.floor(30-progress.remaining)} className="h-2 bg-white/10 rounded mt-3">
+                <div className="h-full bg-lime-300 rounded transition-all" style={{width:(30-progress.remaining)/30*100+'%'}}/>
+              </div>
+              <p className="text-xs text-white/50 mt-2">The clock counts actual playback, not buffering time.</p>
+              {progress.remaining <= 0.01 && <button onClick={()=>advance()} className="mt-5 bg-lime-300 text-black font-black px-6 py-3 rounded-lg">Continue →</button>}
+            </>:<>
+              <p className="py-8 text-white/60">No playable preview found for this pick. The host may continue without audio.</p>
+              <button onClick={()=>advance(true)} className="mt-5 bg-lime-300 text-black font-black px-6 py-3 rounded-lg">Continue without preview →</button>
+            </>}
+          </motion.section>
         )}
 
         {/* Songs */}
-        <div className={`grid grid-cols-2 gap-3 sm:gap-4 ${stage === 'reveal' ? 'hidden' : ''}`}>
+        <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 ${stage === 'reveal' ? 'hidden' : ''}`}>
           <SongCard
             pick={song1}
             name={state.player1.name}
@@ -154,13 +131,13 @@ export default function RevealScreen({
             </div>
             <div className="flex items-center gap-3">
               <Countdown
-                deadline={defendDeadline}
-                onEnd={() => setStage('judge')}
+                deadline={defendDeadline ?? Date.now()}
+                onEnd={endDefense}
                 label="Defend"
                 tone="amber"
               />
               <button
-                onClick={() => setStage('judge')}
+                onClick={endDefense}
                 className="glass-btn px-3 py-2 text-xs bg-white/[0.04] border border-white/[0.08] text-white/50 hover:bg-white/[0.08] hover:text-white/80 shrink-0"
               >
                 Skip
@@ -177,6 +154,7 @@ export default function RevealScreen({
             transition={{ duration: 0.3 }}
             className="glass-card-elevated p-4 sm:p-6"
           >
+            {state.roundWinner !== null ? <div className="text-center"><p className="text-lime-300 font-bold text-sm uppercase tracking-widest">Round result final</p><p className="text-white/70 my-3">This round has already been scored.</p><button onClick={()=>onJump('winner')} className="glass-btn w-full bg-lime-300 text-black py-4 font-black">View result →</button></div> : <>
             {state.judgeMode === 'ai' && (
               <AiJudgePanel
                 judging={judging}
@@ -200,10 +178,11 @@ export default function RevealScreen({
                 player2Name={state.player2.name}
                 votes={crowdVotes}
                 leader={crowdLeader}
-                onVote={key => setCrowdVotes(v => ({ ...v, [key]: v[key] + 1 }))}
+                onVote={key => setState(s=>s.roundWinner!==null||s.reveal.stage!=='judge'?s:({...s,reveal:{...s.reveal,crowdVotes:{...s.reveal.crowdVotes,[key]:s.reveal.crowdVotes[key]+1}}}))}
                 onAward={onAward}
               />
             )}
+            </>}
           </motion.div>
         )}
       </div>

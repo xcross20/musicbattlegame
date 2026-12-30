@@ -180,3 +180,82 @@ body {
   pointer-events: none;
   z-index: 9999;
 }
+
+/* ─── V2 broadcast stage ─────────────────────────────────────────── */
+.arena-scene {
+  background: #090c16;
+}
+.arena-spotlight {
+  position: absolute;
+  top: -36%;
+  width: min(95vw, 1000px);
+  height: 125%;
+  border-radius: 50%;
+  filter: blur(80px);
+  opacity: .72;
+}
+.arena-spotlight-blue {
+  left: -46%;
+  transform: rotate(-24deg);
+  background: radial-gradient(ellipse at center, #1d4ed84a, transparent 68%);
+}
+.arena-spotlight-pink {
+  right: -46%;
+  transform: rotate(24deg);
+  background: radial-gradient(ellipse at center, #be185d40, transparent 68%);
+}
+.arena-stage-lines {
+  position: absolute;
+  inset: 0;
+  opacity: .23;
+  background:
+    linear-gradient(115deg, transparent 21%, #72d6ff18 21.1%, transparent 21.4%, transparent 24%, #72d6ff0e 24.1%, transparent 24.3%),
+    linear-gradient(245deg, transparent 21%, #f9a8d418 21.1%, transparent 21.4%, transparent 24%, #f9a8d40e 24.1%, transparent 24.3%),
+    repeating-linear-gradient(0deg, #ffffff0b 0px, #ffffff0b 1px, transparent 1px, transparent 42px);
+  -webkit-mask-image: linear-gradient(#000, #0000 80%);
+  mask-image: linear-gradient(#000, #0000 80%);
+}
+.arena-floor {
+  position: absolute;
+  bottom: -36%;
+  left: -25%;
+  right: -25%;
+  height: 67%;
+  transform: perspective(700px) rotateX(55deg);
+  background:
+    repeating-linear-gradient(90deg, transparent 0px, transparent 99px, #83a5dc14 100px),
+    repeating-linear-gradient(0deg, transparent 0px, transparent 49px, #83a5dc14 50px);
+  -webkit-mask-image: linear-gradient(transparent, #0008);
+  mask-image: linear-gradient(transparent, #0008);
+}
+.arena-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 32%, transparent 25%, #050710bb 100%); }
+.glass-card, .glass-card-elevated {
+  background-color: rgba(16, 22, 38, .88);
+  border-color: rgba(202, 218, 255, .15);
+}
+.glass-btn:focus-visible, button:focus-visible, a:focus-visible {
+  outline: 2px solid #c6ff65;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Keep the score and navigation usable on narrow phones and oversized displays. */
+.game-nav-shell { width: min(100%, 1440px); margin-inline: auto; }
+.game-nav-steps { min-width: 0; }
+.game-nav-steps button { min-height: 36px; }
+.game-nav-score { max-width: min(36%, 220px); overflow-wrap: anywhere; }
+.game-nav-back { min-height: 36px; }
+@media (max-width: 620px) {
+  .game-nav-shell { flex-wrap: wrap; padding-block: 8px; }
+  .game-nav-back, .game-nav-back-spacer { order: 1; }
+  .game-nav-back-spacer { width: 0; }
+  .game-nav-score { order: 2; max-width: calc(100% - 90px); margin-left: auto; }
+  .game-nav-steps { order: 3; flex: 1 0 100%; justify-content: flex-start; padding: 3px 2px; }
+  .game-nav-steps button { flex: 1 0 auto; min-height: 42px; font-size: 10px; text-align: center; }
+}

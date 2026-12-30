@@ -33,20 +33,20 @@ export default function GameNav({
   const showBack = currentIndex > 0 && onBack
 
   return (
-    <div className="relative z-20 w-full">
-      <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5">
+    <nav aria-label="Game progress" className="relative z-20 w-full">
+      <div className="game-nav-shell flex items-center gap-2 px-3 sm:px-4 py-2.5">
         {showBack ? (
           <button
             onClick={onBack}
-            className="shrink-0 glass-btn px-3 py-1.5 text-xs bg-white/[0.04] border border-white/[0.08] text-white/70 hover:bg-white/[0.08]"
+            className="game-nav-back shrink-0 glass-btn px-3 py-1.5 text-xs bg-white/[0.04] border border-white/[0.08] text-white/70 hover:bg-white/[0.08]"
           >
             ← Back
           </button>
         ) : (
-          <div className="w-[64px] shrink-0" />
+          <div className="game-nav-back-spacer w-[64px] shrink-0" />
         )}
 
-        <div className="flex-1 flex items-center justify-center gap-1 overflow-x-auto">
+        <div className="game-nav-steps flex-1 flex items-center justify-center gap-1 overflow-x-auto">
           {STEPS.map((step, i) => {
             const active = step.id === phase
             const reachable = i <= currentIndex
@@ -54,10 +54,11 @@ export default function GameNav({
               <button
                 key={step.id}
                 disabled={!reachable}
+                aria-current={active ? 'step' : undefined}
                 onClick={() => reachable && onJump(step.id)}
                 className={`px-2 py-1 rounded-md text-[10px] uppercase tracking-[0.12em] whitespace-nowrap transition-colors ${
                   active
-                    ? 'text-white bg-white/[0.08]'
+                    ? 'text-lime-200 bg-white/[0.10]'
                     : reachable
                       ? 'text-white/45 hover:text-white/80'
                       : 'text-white/20 cursor-default'
@@ -69,7 +70,7 @@ export default function GameNav({
           })}
         </div>
 
-        <div className="shrink-0 text-right">
+        <div className="game-nav-score shrink-0 text-right">
           <div className="text-[9px] uppercase tracking-[0.14em] text-white/30">R{round}</div>
           <div className="text-[11px] font-semibold tabular-nums">
             <span className="text-blue-400">{p1Name.split(' ')[0]} {p1Points}</span>
@@ -78,6 +79,6 @@ export default function GameNav({
           </div>
         </div>
       </div>
-    </div>
+    </nav>
   )
 }

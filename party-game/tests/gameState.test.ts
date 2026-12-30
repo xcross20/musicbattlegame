@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { freshGame, makeGame, choosePrompt, lockCategory, startTurn, changeDraft, consumeLifeline, lockPick, navigate, updatePlayback, advanceReveal, closeDefense, recordAward, nextRound, roundToken, restoreGame } from '../src/gameState.ts'
+import { categoryLibrary } from '../src/lib/categoryLibrary.ts'
+import type { GameState } from '../src/gameState.ts'
+const config = { player1Name: 'A', player2Name: 'B', judgeMode: 'human' as const, targetPoints: 3, defenseEnabled: true }
+const category = categoryLibrary[0]
+function picks() {
+  let s = lockCategory(choosePrompt(makeGame(config), category))
+  s = startTurn(s, 'p1', 1000)
+  s = changeDraft(s, 'p1', {query: 'A',selected:null})
+  s = consumeLifeline(s,'p1','doubleDown',1100)
+  s = lockPick(s,'p1')
+  s = startTurn(s,'p2',2000)
+  s = changeDraft(s,'p2',{query:'B',selected:null})
+  return lockPick(s,'p2')
+}
+test('locked category, drafts and absolute deadline survive roundtrip and back/forward',()=>{
+  let s = lockCategory(choosePrompt(makeGame(config), category))
+  s = startTurn(s, 'p1', 1000)
+  s = changeDraft(s,'p1',{query:'Draft A',selected:null})
+  s = consumeLifeline(s,'p1','timeOut',1100)
+  assert.equal(s.pickDeadline,46000)
+  assert.equal(consumeLifeline(s,'p1','timeOut',1200),s)
+  s = navigate(s,'prompt')
+  assert.equal(choosePrompt(s,categoryLibrary[1]),s)
+  s = navigate(restoreGame(JSON.stringify(s)), 'pick')
+  assert.equal(s.drafts.p1.query,'Draft A')
+  assert.equal(s.pickDeadline,46000)
+  assert.equal(s.lifelines.timeOut.p1,false)
+  s = lockPick(s,'p1')
+  assert.equal(lockPick(s,'p1'),s)
+  assert.equal(s.picks.p1?.title,'Draft A')
+})
+test('award is idempotent and old round callbacks cannot affect current round',()=>{
+  let s = picks()
+  const t = roundToken(s)
+  assert.equal(recordAward(s,'p1',t),s)
+  s = updatePlayback(s,'p1',0,30)
+  s = advanceReveal(s,'p1')
+  s = updatePlayback(s,'p2',0,30)
+  s = advanceReveal(s,'p2')
+  s = closeDefense(s)
+  s = recordAward(s,'p1',t)
+  assert.equal(s.player1.points,2)
+  assert.equal(recordAward(navigate(s,'reveal'),'p1',t).player1.points,2)
+  s = nextRound(s,t)
+  assert.equal(s.round,2)
+  assert.equal(s.player1.points,2)
+  assert.equal(s.reveal.solo,'p2')
+  assert.equal(choosePrompt(s,category),s)
+  assert.equal(recordAward(s,'p1',t),s)
+  assert.equal(nextRound(s,t),s)
+})
+test('preview cannot advance before verified time except explicit skip',()=>{
+  let s = picks()
+  assert.equal(advanceReveal(s,'p1'),s)
+  s = updatePlayback(s,'p1',17.4,12.6)
+  s = restoreGame(JSON.stringify(s))
+  assert.equal(s.reveal.playback.p1.remaining,17.4)
+  assert.equal(s.reveal.playback.p1.position,12.6)
+  assert.equal(advanceReveal(s,'p1'),s)
+  s = advanceReveal(s,'p1',true)
+  assert.equal(s.reveal.playback.p1.skipped,true)
+  assert.equal(s.reveal.solo,'p2')
+})
+test('invalid save is handled and invalid phase cannot expose future state',()=>{
+  assert.deepEqual(restoreGame('{something'),freshGame())
+  const s = makeGame(config)
+  assert.equal(navigate(s,'winner'),s)
+  assert.equal(navigate(s,'reveal'),s)
+  assert.equal(restoreGame(JSON.stringify({...s, phase:'winner'})).phase,'prompt')
+})

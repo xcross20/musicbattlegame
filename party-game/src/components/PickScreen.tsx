@@ -5,24 +5,9 @@ import Countdown from './Countdown'
 import GameNav from './GameNav'
 import { searchSongs, type SongResult } from '../lib/api'
 import type { GameState } from '../App'
-import type { Phase, PlayerKey, SongPick } from '../types'
-import { PICK_SECONDS, TIME_OUT_BONUS } from '../types'
+import { activePlayer, changeDraft, consumeLifeline, lockPick, startTurn as beginTurn } from '../gameState'
+import type { Phase, PlayerKey } from '../types'
 
-interface PanelState {
-  query: string
-  suggestions: SongResult[]
-  showSuggestions: boolean
-  selected: SongResult | null
-  searching: boolean
-}
-
-const blankPanel = (): PanelState => ({
-  query: '',
-  suggestions: [],
-  showSuggestions: false,
-  selected: null,
-  searching: false,
-})
 
 const ACCENTS: Record<PlayerKey, { text: string; ring: string; soft: string; gradient: string }> = {
   p1: {
@@ -39,184 +24,96 @@ const ACCENTS: Record<PlayerKey, { text: string; ring: string; soft: string; gra
   },
 }
 
-function toPick(panel: PanelState): SongPick {
-  if (panel.selected) {
-    return {
-      title: panel.selected.title,
-      artist: panel.selected.artist,
-      videoId: panel.selected.videoId,
-      thumbnail: panel.selected.thumbnail,
-      year: panel.selected.year,
-    }
-  }
-  const typed = panel.query.trim()
-  if (!typed) {
-    return { title: '(no pick)', artist: '', videoId: '', thumbnail: '' }
-  }
-  return { title: typed, artist: '', videoId: '', thumbnail: '' }
-}
-
 export default function PickScreen({
   state,
   setState,
-  onLocked,
   onJump,
 }: {
   state: GameState
   setState: React.Dispatch<React.SetStateAction<GameState>>
-  onLocked: (picks: Record<PlayerKey, SongPick | null>) => void
   onJump: (phase: Phase) => void
 }) {
-  const [turn, setTurn] = useState<PlayerKey>('p1')
-  const [stage, setStage] = useState<'handoff' | 'picking'>('handoff')
-  const [panels, setPanels] = useState<Record<PlayerKey, PanelState>>({
-    p1: blankPanel(),
-    p2: blankPanel(),
-  })
-  const [locked, setLocked] = useState<Record<PlayerKey, boolean>>({ p1: false, p2: false })
-  const [deadline, setDeadline] = useState(() => Date.now() + PICK_SECONDS * 1000)
-
-  const panelsRef = useRef(panels)
-  panelsRef.current = panels
-  const turnRef = useRef(turn)
-  turnRef.current = turn
-
+  const turn = activePlayer(state)
+  const bothLocked = state.locked.p1 && state.locked.p2
+  const stage = state.pickDeadline === null ? 'handoff' : 'picking'
+  const deadline = state.pickDeadline ?? 0
+  const draft = state.drafts[turn]
+  const [suggestions, setSuggestions] = useState<SongResult[]>([])
+  const [showSuggestions, setShowSuggestions] = useState(false)
+  const [searching, setSearching] = useState(false)
   const requestRef = useRef<AbortController | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const suggestionsRef = useRef<HTMLDivElement | null>(null)
 
-  const runSearch = useCallback((key: PlayerKey, query: string) => {
+  const cancelSearch = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(async () => {
-      if (!query.trim()) {
-        setPanels(p => ({
-          ...p,
-          [key]: { ...p[key], suggestions: [], showSuggestions: false, searching: false },
-        }))
-        return
-      }
-      requestRef.current?.abort()
-      const controller = new AbortController()
-      requestRef.current = controller
-      setPanels(p => ({ ...p, [key]: { ...p[key], searching: true } }))
-      try {
-        const results = await searchSongs(query, controller.signal)
-        setPanels(p => ({
-          ...p,
-          [key]: {
-            ...p[key],
-            suggestions: results,
-            showSuggestions: results.length > 0,
-            searching: false,
-          },
-        }))
-      } catch {
-        if (!controller.signal.aborted) {
-          setPanels(p => ({ ...p, [key]: { ...p[key], searching: false } }))
-        }
-      }
-    }, 300)
+    requestRef.current?.abort()
   }, [])
 
   useEffect(() => {
+    cancelSearch()
+    setSuggestions([])
+    setShowSuggestions(false)
+    setSearching(false)
+    return cancelSearch
+  }, [turn, stage, cancelSearch])
+
+  useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      const node = suggestionsRef.current
-      if (node && !node.contains(e.target as Node)) {
-        setPanels(p => ({
-          ...p,
-          [turnRef.current]: { ...p[turnRef.current], showSuggestions: false },
-        }))
-      }
+      if (suggestionsRef.current && !suggestionsRef.current.contains(e.target as Node)) setShowSuggestions(false)
     }
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
   const handleInput = (value: string) => {
-    const key = turn
-    setPanels(p => ({
-      ...p,
-      [key]: { ...p[key], query: value, selected: null },
-    }))
-    runSearch(key, value)
+    setState(s => changeDraft(s, turn, { query: value, selected: null }))
+    cancelSearch()
+    setSuggestions([])
+    setShowSuggestions(false)
+    setSearching(!!value.trim())
+    if (!value.trim()) return
+    const controller = new AbortController()
+    requestRef.current = controller
+    timerRef.current = setTimeout(async () => {
+      try {
+        const results = await searchSongs(value, controller.signal)
+        if (!controller.signal.aborted) {
+          setSuggestions(results)
+          setShowSuggestions(results.length > 0)
+        }
+      } catch { /* typed pick remains available */ }
+      finally { if (!controller.signal.aborted) setSearching(false) }
+    }, 300)
   }
 
   const chooseSuggestion = (song: SongResult) => {
-    const key = turn
-    setPanels(p => ({
-      ...p,
-      [key]: {
-        ...p[key],
-        query: song.title,
-        selected: song,
-        suggestions: [],
-        showSuggestions: false,
-        searching: false,
-      },
-    }))
+    cancelSearch()
+    setState(s => changeDraft(s, turn, { query: song.title, selected: song }))
+    setSuggestions([])
+    setShowSuggestions(false)
+    setSearching(false)
   }
 
   const finishTurn = (key: PlayerKey) => {
-    setLocked(l => ({ ...l, [key]: true }))
-    setPanels(p => ({ ...p, [key]: { ...p[key], showSuggestions: false } }))
-    if (key === 'p1') {
-      setTurn('p2')
-      setStage('handoff')
-    } else {
-      onLocked({
-        p1: toPick(panelsRef.current.p1),
-        p2: toPick(panelsRef.current.p2),
-      })
-    }
+    cancelSearch()
+    setState(s => lockPick(s, key))
   }
-
-  const startTurn = () => {
-    setStage('picking')
-    setDeadline(Date.now() + PICK_SECONDS * 1000)
-  }
-
-  const handleTimeUp = () => {
-    if (stage !== 'picking' || locked[turn]) return
-    finishTurn(turn)
-  }
-
-  const useLifeline = (key: 'timeOut' | 'songSwap' | 'doubleDown', player: PlayerKey) => {
-    if (!state.lifelines[key][player]) return false
-    setState(s => {
-      if (!s.lifelines[key][player]) return s
-      const next: GameState = {
-        ...s,
-        lifelines: {
-          ...s.lifelines,
-          [key]: { ...s.lifelines[key], [player]: false },
-        },
-      }
-      if (key === 'doubleDown') {
-        next.doubled = { ...s.doubled, [player]: true }
-      }
-      return next
-    })
-    return true
-  }
-
-  const handleTimeOut = () => {
-    if (!useLifeline('timeOut', turn)) return
-    setDeadline(d => d + TIME_OUT_BONUS * 1000)
-  }
-
+  const startTurn = () => setState(s => beginTurn(s, turn))
+  const handleTimeUp = () => finishTurn(turn)
+  const handleTimeOut = () => setState(s => consumeLifeline(s, turn, 'timeOut'))
   const handleSongSwap = () => {
-    if (!useLifeline('songSwap', turn)) return
-    setPanels(p => ({ ...p, [turn]: blankPanel() }))
+    cancelSearch()
+    setSuggestions([])
+    setShowSuggestions(false)
+    setSearching(false)
+    setState(s => consumeLifeline(s, turn, 'songSwap'))
   }
-
-  const handleDoubleDown = () => {
-    useLifeline('doubleDown', turn)
-  }
-
+  const handleDoubleDown = () => setState(s => consumeLifeline(s, turn, 'doubleDown'))
   const playerName = turn === 'p1' ? state.player1.name : state.player2.name
   const otherName = turn === 'p1' ? state.player2.name : state.player1.name
   const accent = ACCENTS[turn]
-  const panel = panels[turn]
+  const panel = { ...draft, suggestions, showSuggestions, searching }
   const hasPick = !!(panel.selected || panel.query.trim())
   const pickTitle = panel.selected ? panel.selected.title : panel.query.trim() || 'Nothing picked yet'
   const pickArtist = panel.selected?.artist || ''
@@ -236,7 +133,7 @@ export default function PickScreen({
       />
 
       <div className="relative z-10 flex-1 flex flex-col items-center p-4 sm:p-6">
-        <div className="w-full max-w-md flex flex-col gap-4">
+        <div className="w-full max-w-xl flex flex-col gap-4">
           <div className="glass-card px-4 sm:px-5 py-3">
             <div className="text-[10px] uppercase tracking-[0.2em] text-white/30 mb-1">
               {state.prompt.kind} · Round {state.round}
@@ -244,7 +141,8 @@ export default function PickScreen({
             <div className="font-display text-lg font-bold text-white">{state.prompt.text}</div>
           </div>
 
-          {stage === 'handoff' && (
+          {bothLocked && <div className="glass-card-elevated p-8 text-center"><h2 className="font-display text-2xl font-bold mb-3">Both picks are locked</h2><p className="text-white/60 mb-5">Your picks are preserved. Continue your round.</p><button onClick={() => onJump(state.roundWinner !== null ? 'winner' : 'reveal')} className="glass-btn w-full py-4 bg-lime-300 text-black font-bold">Resume round →</button></div>}
+          {!bothLocked && stage === 'handoff' && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
@@ -274,7 +172,7 @@ export default function PickScreen({
             </motion.div>
           )}
 
-          {stage === 'picking' && (
+          {!bothLocked && stage === 'picking' && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
@@ -310,7 +208,7 @@ export default function PickScreen({
                   type="text"
                   value={panel.query}
                   onChange={e => handleInput(e.target.value)}
-                  placeholder="Search a song..."
+                  placeholder="Search a song..." aria-label="Search a song" maxLength={160}
                   autoFocus
                   className="w-full px-3 py-3 glass-input text-white placeholder-white/25 text-sm"
                 />

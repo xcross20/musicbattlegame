@@ -1,200 +1,152 @@
-import { useMemo, useState } from 'react'
-import { motion } from 'framer-motion'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
-import SpinWheel from './SpinWheel'
 import GameNav from './GameNav'
-import { categories } from '../assets/categories'
-import { KIND_LABEL, SITUATION_PROMPTS } from '../data/prompts'
+import { canonicalPrompt, canonicalPromptId, categoryLibrary, categorySearchableText, normalizeCategoryText } from '../lib/categoryLibrary'
 import type { GameState } from '../App'
-import type { Phase, Prompt } from '../types'
+import type { Phase, Prompt, PromptKind } from '../types'
+import './PromptScreen.css'
 
-type Tab = 'spin' | 'choose' | 'situations'
+const families: { name: string; kind: PromptKind; color: string; icon: string; description: string }[] = [
+  { name: 'Situations', kind: 'situation', color: '#b8a1ff', icon: '01', description: 'Set the scene' },
+  { name: 'Decades', kind: 'era', color: '#66d9ff', icon: '02', description: 'Time travel' },
+  { name: 'Genres', kind: 'genre', color: '#ff8cbd', icon: '03', description: 'Play your lane' },
+  { name: 'Vibes', kind: 'mood', color: '#f7c968', icon: '04', description: 'Match the energy' },
+]
+const FEATURED_COUNT = 5
+function shuffle<T>(items: T[]): T[] {
+  const a = [...items]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+const random = <T,>(items: T[]): T => items[Math.floor(Math.random() * items.length)]
 
-export default function PromptScreen({
-  state,
-  onSelect,
-  onStartPicking,
-  onJump,
-}: {
+export default function PromptScreen({ state, onSelect, onStartPicking, onJump }: {
   state: GameState
-  onSelect: (prompt: Prompt) => void
+  onSelect: (p: Prompt) => void
   onStartPicking: () => void
-  onJump: (phase: Phase) => void
+  onJump: (p: Phase) => void
 }) {
-  const [tab, setTab] = useState<Tab>('spin')
-  const [filter, setFilter] = useState('')
-  const usedNames = state.usedPromptIds
-    .map(id => (id.startsWith('cat-') ? id.slice(4) : ''))
-    .filter(Boolean)
+  const [seed, setSeed] = useState(() => shuffle(categoryLibrary))
+  const [expanded, setExpanded] = useState<PromptKind[]>([])
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState('')
+  const [busy, setBusy] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const busyRef = useRef(false)
+  const reducedMotion = useReducedMotion()
+  const frozen = state.categoryLocked || state.locked.p1 || state.locked.p2 || state.roundWinner !== null
+  const selectedId = state.promptSelected ? canonicalPrompt(state.prompt) : ''
+  const used = useMemo(() => new Set(state.usedPromptIds.map(canonicalPromptId)), [state.usedPromptIds])
+  useEffect(() => () => clearTimeout(timer.current), [])
 
-  const filteredCategories = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    if (!q) return categories
-    return categories.filter(c => c.name.toLowerCase().includes(q))
-  }, [filter])
+  const available = seed.filter(p => !used.has(p.id) || p.id === selectedId)
+  const term = normalizeCategoryText(query)
+  const matches = available.filter(p => !term || normalizeCategoryText(`${categorySearchableText(p)} ${families.find(f => f.kind === p.kind)?.name ?? ''}`).includes(term))
+  const board = families.map(f => {
+    const all = matches.filter(p => p.kind === f.kind)
+    const full = expanded.includes(f.kind) || !!term
+    const tiles = full ? all : all.slice(0, FEATURED_COUNT)
+    const selected = all.find(p => p.id === selectedId)
+    // Keep the current selection on the board after refresh or history navigation.
+    if (selected && !tiles.some(p => p.id === selected.id)) tiles.splice(0, tiles.length, selected, ...tiles.slice(0, FEATURED_COUNT - 1))
+    return { ...f, all, tiles, full }
+  })
+  const shown = board.flatMap(f => f.tiles)
+  const drawPool = shown.filter(p => p.id !== selectedId)
+  const canDraw = !frozen && !busy && drawPool.length > 0
+
+  function choose(prompt: Prompt) {
+    if (frozen || busyRef.current) return
+    setActive('')
+    onSelect(prompt)
+  }
+  function draw() {
+    if (!canDraw || busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    const winner = random(drawPool)
+    let index = 0
+    const finish = () => {
+      setActive('')
+      onSelect(winner)
+      busyRef.current = false
+      setBusy(false)
+    }
+    if (reducedMotion) { finish(); return }
+    const tick = () => {
+      if (index++ >= 16) { finish(); return }
+      setActive(random(drawPool).id)
+      timer.current = setTimeout(tick, 50 + index * 10)
+    }
+    tick()
+  }
+
+  function toggleFamily(kind: PromptKind) {
+    setExpanded(prev => prev.includes(kind) ? prev.filter(k => k !== kind) : [...prev, kind])
+  }
+  const allExpanded = expanded.length === families.length
+  const empty = matches.length === 0
+  const availableCount = categoryLibrary.filter(p => !used.has(p.id)).length
 
   return (
-    <div className="relative min-h-screen flex flex-col">
+    <div className="relative min-h-screen battle-board">
       <SceneBackground />
-      <GameNav
-        phase="prompt"
-        onBack={() => onJump('setup')}
-        onJump={onJump}
-        p1Name={state.player1.name}
-        p2Name={state.player2.name}
-        p1Points={state.player1.points}
-        p2Points={state.player2.points}
-        round={state.round}
-      />
-
-      <div className="relative z-10 flex-1 flex flex-col items-center p-4 sm:p-6">
-        <div className="w-full max-w-3xl">
-          <div className="text-center mb-4">
-            <div className="text-[11px] uppercase tracking-[0.3em] text-white/30 mb-1">
-              Round {state.round} · Category
-            </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold gradient-text-hero">
-              {state.promptSelected ? state.prompt.text : 'Pick a category'}
-            </h2>
+      <GameNav phase="prompt" onBack={() => onJump('setup')} onJump={onJump} p1Name={state.player1.name} p2Name={state.player2.name} p1Points={state.player1.points} p2Points={state.player2.points} round={state.round} />
+      <main className="battle-board-main relative z-10 mx-auto">
+        <header className="board-header">
+          <div className="board-kicker"><span className="board-live-dot" /> SONG BATTLE LIVE <span className="board-slash">/</span> ROUND {String(state.round).padStart(2, '0')}</div>
+          <h1 className="font-display board-title">THE BATTLE <span>BOARD</span></h1>
+          <div className="board-scoreband">
+            <span className="board-player board-player-one"><strong>{state.player1.name}</strong><b>{state.player1.points}</b></span>
+            <span className="board-versus">VS</span>
+            <span className="board-player board-player-two"><b>{state.player2.points}</b><strong>{state.player2.name}</strong></span>
           </div>
+        </header>
 
-          <div className="grid grid-cols-3 gap-2 mb-5">
-            {(
-              [
-                { id: 'spin', label: 'Spin' },
-                { id: 'choose', label: 'Choose' },
-                { id: 'situations', label: 'Situations' },
-              ] as { id: Tab; label: string }[]
-            ).map(t => (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={`py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                  tab === t.id
-                    ? 'bg-purple-500/20 border border-purple-400/40 text-white'
-                    : 'bg-white/[0.03] border border-white/[0.06] text-white/50 hover:text-white/80'
-                }`}
-              >
-                {t.label}
-              </button>
+        <div className="board-toolbar">
+          <label className="board-search">
+            <svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+            <input value={query} onChange={e => setQuery(e.target.value)} disabled={busy} placeholder="Search categories" aria-label="Search categories" />
+            {query && <button type="button" aria-label="Clear category search" disabled={busy} onClick={() => setQuery('')}>×</button>}
+          </label>
+          <button type="button" className="board-secondary" disabled={busy} onClick={() => setSeed(shuffle(categoryLibrary))}>↻ <span>Refresh board</span></button>
+          <button type="button" className="board-secondary" disabled={busy || !!term} onClick={() => setExpanded(allExpanded ? [] : families.map(f => f.kind))}>{allExpanded ? 'Featured board' : 'All categories'}</button>
+          <button type="button" className="board-primary board-draw" disabled={!canDraw} onClick={draw}>{busy ? 'DRAWING…' : '⚡ RANDOM DRAW'}</button>
+        </div>
+        <motion.div layout={!reducedMotion} className="board-selection" aria-live="polite">
+          <div className="board-selection-copy"><span className="board-selection-label">{busy ? 'DRAW IN PROGRESS' : frozen ? 'LOCKED CATEGORY' : 'SELECTED CATEGORY'}</span><h2>{busy ? 'Finding your battleground…' : state.promptSelected ? state.prompt.text : 'Choose your battleground'}</h2>{!busy && state.prompt.hint && <p>{state.prompt.hint}</p>}</div>
+          <button type="button" className="board-primary board-lock" disabled={!state.promptSelected || busy} onClick={onStartPicking}>{frozen ? 'CONTINUE →' : 'LOCK IN →'}</button>
+        </motion.div>
+        <div className="board-meta" aria-live="polite"><span>{term ? `${matches.length} results` : `${availableCount} unused categories`}</span><span>{frozen ? 'Category locked · Round in progress' : 'Choose a tile or let fate decide'}</span></div>
+
+        {empty ? <section className="board-empty" role="status"><h2>{term ? 'No categories match' : 'Every category has been played'}</h2><p>{term ? 'Try a different search.' : 'Start a new match to reset the board.'}</p>{term && <button className="board-secondary" onClick={() => setQuery('')}>Clear search</button>}</section> : (
+          <div className="board-families" aria-busy={busy}>
+            {board.filter(f => !term || f.all.length > 0).map(f => (
+              <section key={f.kind} className="board-family" style={{ '--family-accent': f.color } as CSSProperties} aria-label={f.name}>
+                <div className="board-family-head">
+                  <div><span className="board-family-index">{f.icon} / {f.description}</span><h2>{f.name}</h2></div>
+                  <span className="board-family-count">{f.all.length}</span>
+                </div>
+                <div className="board-tiles">
+                  {f.tiles.map(p => {
+                    const selected = selectedId === p.id
+                    const highlighted = busy ? active === p.id : selected
+                    return <button type="button" key={p.id} disabled={busy || frozen} aria-pressed={selected} onClick={() => choose(p)} className={`board-tile ${highlighted ? 'board-tile-active' : ''}`}>
+                      <span>{p.text}</span>{selected && !busy && <span className="board-tile-check" aria-hidden="true">✓</span>}
+                    </button>
+                  })}
+                  {f.tiles.length === 0 && <p className="board-no-tiles">All played</p>}
+                </div>
+                {!term && f.all.length > FEATURED_COUNT && <button type="button" className="board-expand" disabled={busy} aria-expanded={f.full} onClick={() => toggleFamily(f.kind)}>{f.full ? '− Show featured' : `+ Explore all ${f.all.length}`}</button>}
+              </section>
             ))}
           </div>
-
-          {tab === 'spin' && (
-            <div className="glass-card-elevated p-5 sm:p-8">
-              <SpinWheel
-                key={state.round}
-                usedCategories={usedNames}
-                onCategorySelected={name => {
-                  const cat = categories.find(c => c.name === name)
-                  if (!cat) return
-                  onSelect({
-                    id: `cat-${cat.name}`,
-                    text: cat.name,
-                    kind: cat.kind,
-                    yearFrom: cat.yearFrom,
-                    yearTo: cat.yearTo,
-                    hint: cat.hint,
-                  })
-                }}
-              />
-            </div>
-          )}
-
-          {tab === 'choose' && (
-            <div className="glass-card-elevated p-4 sm:p-6">
-              <input
-                type="text"
-                value={filter}
-                onChange={e => setFilter(e.target.value)}
-                placeholder="Search categories..."
-                className="w-full mb-4 px-4 py-3 glass-input text-white placeholder-white/25 text-sm"
-              />
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[52vh] overflow-y-auto pr-1">
-                {filteredCategories.map(cat => {
-                  const used = usedNames.includes(cat.name)
-                  const selected = state.promptSelected && state.prompt.text === cat.name
-                  return (
-                    <button
-                      key={cat.name}
-                      onClick={() =>
-                        onSelect({
-                          id: `cat-${cat.name}`,
-                          text: cat.name,
-                          kind: cat.kind,
-                          yearFrom: cat.yearFrom,
-                          yearTo: cat.yearTo,
-                          hint: cat.hint,
-                        })
-                      }
-                      className={`text-left px-3 py-3 rounded-xl text-sm transition-all ${
-                        selected
-                          ? 'bg-purple-500/25 border border-purple-400/50 text-white'
-                          : used
-                            ? 'bg-white/[0.02] border border-white/[0.04] text-white/30'
-                            : 'bg-white/[0.03] border border-white/[0.06] text-white/80 hover:bg-white/[0.07]'
-                      }`}
-                    >
-                      <span
-                        className="inline-block w-2 h-2 rounded-full mr-2"
-                        style={{ background: cat.color }}
-                      />
-                      {cat.name}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {tab === 'situations' && (
-            <div className="glass-card-elevated p-4 sm:p-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[52vh] overflow-y-auto pr-1">
-                {SITUATION_PROMPTS.map(p => {
-                  const selected = state.promptSelected && state.prompt.id === p.id
-                  return (
-                    <button
-                      key={p.id}
-                      onClick={() => onSelect(p)}
-                      className={`text-left px-3 py-3 rounded-xl text-sm leading-snug transition-all ${
-                        selected
-                          ? 'bg-purple-500/25 border border-purple-400/50 text-white'
-                          : 'bg-white/[0.03] border border-white/[0.06] text-white/80 hover:bg-white/[0.07]'
-                      }`}
-                    >
-                      {p.text}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {state.promptSelected && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mt-5 glass-card p-4 flex flex-col sm:flex-row sm:items-center gap-3"
-            >
-              <div className="flex-1 min-w-0">
-                <div className="text-[10px] uppercase tracking-[0.18em] text-white/35 mb-1">
-                  {KIND_LABEL[state.prompt.kind]}
-                  {state.prompt.yearFrom ? ` · ${state.prompt.yearFrom}–${state.prompt.yearTo}` : ''}
-                </div>
-                <div className="font-display text-lg font-bold text-white truncate">
-                  {state.prompt.text}
-                </div>
-              </div>
-              <button
-                onClick={onStartPicking}
-                className="glass-btn px-6 py-3 bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-glow-purple shrink-0"
-              >
-                Start Picking →
-              </button>
-            </motion.div>
-          )}
-        </div>
-      </div>
+        )}
+      </main>
     </div>
   )
 }
