@@ -27,7 +27,22 @@ export default function RevealScreen({
   onAward: (winner: RoundWinner) => void
   onJump: (phase: Phase) => void
 }) {
-  const [stage, setStage] = useState<'reveal' | 'defend' | 'judge'>('reveal')
+  const [stage, setStage] = useState<'reveal' | 'defend' | 'judge'>(state.roundWinner!==null?'judge':'reveal')
+  const [solo,setSolo]=useState<PlayerKey>('p1')
+  const [seconds,setSeconds]=useState(30)
+  const [attempt,setAttempt]=useState(0)
+  const soloPick=state.picks[solo]
+  const advance=()=>{
+    if(solo==='p1'){setSolo('p2');setSeconds(30);setAttempt(0)}
+    else if(state.defenseEnabled){setDefendDeadline(Date.now()+DEFEND_SECONDS*1000);setStage('defend')}
+    else setStage('judge')
+  }
+  useEffect(()=>{
+    if(stage!=='reveal'||!soloPick?.videoId)return
+    const id=setInterval(()=>setSeconds(s=>Math.max(0,s-1)),1000)
+    return ()=>clearInterval(id)
+  },[stage,solo,soloPick?.videoId,attempt])
+  useEffect(()=>{if(stage==='reveal'&&seconds===0)advance()},[seconds,stage])
   const [defendDeadline, setDefendDeadline] = useState(() => Date.now() + DEFEND_SECONDS * 1000)
   const [verdict, setVerdict] = useState<AiVerdict | null>(null)
   const [judgeError, setJudgeError] = useState<string | null>(null)
@@ -62,18 +77,7 @@ export default function RevealScreen({
       .finally(() => setJudging(false))
   }, [state.judgeMode, state.prompt, song1, song2, state.player1.name, state.player2.name])
 
-  useEffect(() => {
-    if (stage !== 'reveal') return
-    const id = setTimeout(() => {
-      if (state.defenseEnabled) {
-        setDefendDeadline(Date.now() + DEFEND_SECONDS * 1000)
-        setStage('defend')
-      } else {
-        setStage('judge')
-      }
-    }, 1400)
-    return () => clearTimeout(id)
-  }, [stage, state.defenseEnabled])
+
 
   const crowdLeader = useMemo(() => {
     if (crowdVotes.p1 === crowdVotes.p2) return null
@@ -85,7 +89,7 @@ export default function RevealScreen({
       <SceneBackground />
       <GameNav
         phase="reveal"
-        onBack={() => onJump('prompt')}
+        onBack={() => onJump('pick')}
         onJump={onJump}
         p1Name={state.player1.name}
         p2Name={state.player2.name}
@@ -106,15 +110,14 @@ export default function RevealScreen({
         </div>
 
         {stage === 'reveal' && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="text-center py-10"
-          >
-            <div className="text-[11px] uppercase tracking-[0.3em] text-white/30 mb-3">Reveal</div>
-            <div className="font-display text-3xl font-bold gradient-text-hero">Both picks are in.</div>
-            <div className="text-sm text-white/40 mt-2">Here they come.</div>
-          </motion.div>
+          <motion.section key={solo} initial={{opacity:0,scale:.9}} animate={{opacity:1,scale:1}} className="text-center p-4 sm:p-8 rounded-2xl border border-white/20 bg-black/30">
+            <p className="text-lime-300 font-bold tracking-[.25em] text-xs">THE REVEAL / {solo==='p1'?'01':'02'}</p>
+            <h2 className={`font-display text-3xl sm:text-5xl font-black italic mt-3 ${ACCENTS[solo].text}`}>{solo==='p1'?state.player1.name:state.player2.name}</h2>
+            <h3 className="text-2xl sm:text-4xl font-black mt-4">{soloPick?.title||'No pick'}</h3><p className="text-white/60 mb-5">{soloPick?.artist}</p>
+            {soloPick?.videoId ? <iframe key={solo+attempt} className="w-full max-w-xl mx-auto aspect-video rounded-xl" src={`https://www.youtube.com/embed/${soloPick.videoId}?autoplay=1&rel=0&playsinline=1&end=30`} title="Song preview" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen/>:<p className="py-8 text-white/60">No playable preview found for this pick.</p>}
+            {soloPick?.videoId&&<><div className="text-4xl font-black tabular-nums mt-4">{seconds}s</div><div className="h-2 bg-white/10 rounded mt-3"><div className="h-full bg-lime-300 rounded transition-all" style={{width:seconds/30*100+'%'}}/></div><button onClick={()=>{setSeconds(30);setAttempt(a=>a+1)}} className="mt-3 text-sm underline">Restart preview</button><p className="text-xs text-white/50 mt-2">If autoplay is blocked, tap play in the video.</p></>}
+            <button onClick={advance} className="mt-5 bg-lime-300 text-black font-black px-6 py-3 rounded-lg">{solo==='p1'?'Next song →':'Compare both songs →'}</button>
+          </motion.section>
         )}
 
         {/* Songs */}
