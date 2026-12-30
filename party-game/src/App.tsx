@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, useEffect } from 'react'
 import SceneBackground from './components/SceneBackground'
 import PromptScreen from './components/PromptScreen'
 import PickScreen from './components/PickScreen'
@@ -66,7 +66,9 @@ const initialState: GameState = {
 }
 
 export default function App() {
-  const [state, setState] = useState<GameState>(initialState)
+  const [state, setState] = useState<GameState>(()=>{try{return JSON.parse(sessionStorage.getItem('song-battle-v2')||'null')||initialState}catch{return initialState}})
+  useEffect(()=>{sessionStorage.setItem('song-battle-v2',JSON.stringify(state));const hash='#/'+state.phase;if(location.hash!==hash)history.pushState(null,'',hash)},[state])
+  useEffect(()=>{const back=()=>{const phase=location.hash.slice(2) as Phase;setState(s=>{if(phase==='setup'||phase==='prompt'||(phase==='pick'&&s.promptSelected)||(phase==='reveal'&&s.locked.p1&&s.locked.p2)||(phase==='winner'&&s.roundWinner!==null))return {...s,phase};return {...s}})};window.addEventListener('popstate',back);return()=>window.removeEventListener('popstate',back)},[])
 
   const startGame = (config: {
     player1Name: string
@@ -89,7 +91,7 @@ export default function App() {
   }
 
   const selectPrompt = (prompt: Prompt) => {
-    setState(s => ({
+    setState(s => s.locked.p1 || s.locked.p2 || s.roundWinner !== null ? s : ({
       ...s,
       prompt,
       promptSelected: true,
@@ -104,35 +106,20 @@ export default function App() {
 
   const jumpTo = (phase: Phase) => {
     setState(s => {
-      if (phase === s.phase) return s
-      if (phase === 'setup') return { ...s, phase: 'setup' }
-      if (phase === 'prompt') {
-        return {
-          ...s,
-          phase: 'prompt',
-          picks: { p1: null, p2: null },
-          locked: { p1: false, p2: false },
-        }
-      }
-      if (phase === 'pick') {
-        if (!s.promptSelected) return s
-        return { ...s, phase: 'pick', picks: { p1: null, p2: null } }
-      }
-      if (phase === 'reveal') {
-        if (!s.picks.p1 && !s.picks.p2) return s
-        return { ...s, phase: 'reveal' }
-      }
-      if (phase === 'winner' && s.roundWinner == null) return s
-      return { ...s, phase }
+      if(phase==='pick'&&!s.promptSelected)return s
+      if(phase==='reveal'&&!(s.locked.p1&&s.locked.p2))return s
+      if(phase==='winner'&&s.roundWinner===null)return s
+      return {...s,phase}
     })
   }
 
   const startReveal = useCallback((picks: Record<PlayerKey, SongPick | null>) => {
-    setState(s => ({ ...s, phase: 'reveal', picks }))
+    setState(s => ({ ...s, phase: 'reveal', picks, locked: {p1:true,p2:true} }))
   }, [])
 
   const awardRound = (winner: RoundWinner) => {
     setState(s => {
+      if(s.roundWinner!==null)return {...s,phase:'winner'}
       let p1 = s.player1.points
       let p2 = s.player2.points
       if (winner === 'p1') p1 += s.doubled.p1 ? 2 : 1
