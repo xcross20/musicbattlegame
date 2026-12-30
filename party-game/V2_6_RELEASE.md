@@ -17,7 +17,7 @@ The model sees the song pair in canonical ordering without player names. The ser
 ## Eligibility and evidence
 
 - A missing pick or supplied original release year outside an explicit category window is ineligible, regardless of cultural stature. Provided years are metadata, not independently authenticated.
-- Additional factual era/genre constraints may be judged provisionally from model knowledge. Unknown release years are estimates or unknown, never claimed as verified.
+- Additional factual era/genre constraints are always provisional; even a model that omits the extra genre check cannot mark a compound category fully eligible. A plain decade uses the supplied-year gate. Unknown release years are estimates or unknown, never claimed as verified.
 - A subjective vibe or scenario mismatch reduces the relevance/impact scores, not factual eligibility.
 - Each criterion includes a reason; both songs have strengths, a decisive factor, and evidence labeled as supplied metadata, unverified model knowledge, or subjective musical judgment.
 - No audio, lyrics, spoken defense recording, live audience measurement, chart verification, or external music research is performed by the model. The host can confirm uncertain facts.
