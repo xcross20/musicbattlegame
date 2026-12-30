@@ -9,29 +9,65 @@ export interface SongResult {
   year?: number
   embeddability?: 'eligible' | 'unknown'
   durationSeconds?: number
+  matchQuality?: 'close' | 'variant' | 'other'
 }
 
 export const normalizeSongQuery = (query: string) => query.trim().replace(/\s+/g, ' ')
 export const songEmbeddingLabel = (song: Pick<SongResult, 'embeddability'>) =>
-  song.embeddability === 'eligible' ? 'Embedding allowed' : 'Playback not checked'
+  song.embeddability === 'eligible' ? 'Metadata eligible · playback unverified' : 'Playback not checked'
 
-// Prefer metadata-eligible versions; within each group preserve provider rank.
-export const rankSongResults = (results: SongResult[]): SongResult[] => [
-  ...results.filter(song => song.embeddability === 'eligible'),
-  ...results.filter(song => song.embeddability !== 'eligible'),
-]
+// Prefer relevant recordings first, then metadata eligibility; keep server
+// order for ties. Older responses without quality still rank eligibility.
+const qualityRank = (song: SongResult) => song.matchQuality === 'close' ? 0 : song.matchQuality === 'variant' ? 1 : song.matchQuality === 'other' ? 2 : 0
+export const rankSongResults = (results: SongResult[]): SongResult[] => [...results].sort((a,b) =>
+  qualityRank(a) - qualityRank(b) ||
+  Number(a.durationSeconds !== undefined && a.durationSeconds < 30) - Number(b.durationSeconds !== undefined && b.durationSeconds < 30) ||
+  Number(b.embeddability === 'eligible') - Number(a.embeddability === 'eligible'))
 
-export async function searchSongs(query: string, signal?: AbortSignal, options?: { alternatives?: boolean }): Promise<SongResult[]> {
+export const songMatchLabel = (song: SongResult) => song.matchQuality === 'close' ? 'Strong search match' :
+  song.matchQuality === 'variant' ? 'Different version — check recording' :
+  song.matchQuality === 'other' ? 'Check title and artist' : ''
+
+// This is a tab-local cooldown, not a global ban on the video. Only actual
+// permanent errors from the standard iframe player should populate it.
+const REJECTED_KEY = 'song-battle-rejected-uploads'
+const MAX_EXCLUSIONS = 32
+const TTL_MS = 6 * 60 * 60 * 1000
+const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id)
+function rejectedUploads(): {id:string;expires:number}[] {
+  try {
+    const parsed:unknown = JSON.parse(sessionStorage.getItem(REJECTED_KEY) || '[]')
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(row=>row && validId(row.id) && Number.isFinite(row.expires) && row.expires > Date.now()).slice(-MAX_EXCLUSIONS)
+  } catch { return [] }
+}
+export function rememberRejectedUpload(id: string) {
+  if (!validId(id)) return
+  try {
+    const kept=rejectedUploads()
+    if(kept.some(row=>row.id===id))return
+    sessionStorage.setItem(REJECTED_KEY, JSON.stringify([...kept,{id,expires:Date.now()+TTL_MS}].slice(-MAX_EXCLUSIONS)))
+  } catch { /* storage unavailable; per-preview state still tracks failures */ }
+}
+export function playbackExclusions(extra: string[] = []): string[] {
+  return [...new Set([...rejectedUploads().map(row=>row.id), ...extra.filter(validId)])].slice(-MAX_EXCLUSIONS)
+}
+
+export async function searchSongs(query: string, signal?: AbortSignal, options?: { alternatives?: boolean; exclude?: string[] }): Promise<SongResult[]> {
   const clean = normalizeSongQuery(query)
   if (clean.length < 2 || clean.length > 160) return []
-  const res = await fetch(`/api/search?q=${encodeURIComponent(clean)}${options?.alternatives ? '&alternatives=1' : ''}`, { signal })
+  const excluded=playbackExclusions(options?.exclude)
+  const params=new URLSearchParams({q:clean})
+  if(options?.alternatives)params.set('alternatives','1')
+  if(excluded.length)params.set('exclude',excluded.join(','))
+  const res = await fetch('/api/search?'+params.toString(), { signal })
   if (!res.ok) throw new Error(res.status === 429 ? 'Search is temporarily busy' : 'Song search is unavailable')
   const data: unknown = await res.json()
   if (!Array.isArray(data)) throw new Error('Invalid search response')
   const seen = new Set<string>()
   return data.flatMap((item): SongResult[] => {
     if (!item || typeof item !== 'object' || typeof item.videoId !== 'string' ||
-        !/^[A-Za-z0-9_-]{11}$/.test(item.videoId) || seen.has(item.videoId) ||
+        !/^[A-Za-z0-9_-]{11}$/.test(item.videoId) || seen.has(item.videoId) || excluded.includes(item.videoId) ||
         typeof item.title !== 'string' || !item.title.trim() ||
         typeof item.artist !== 'string' || typeof item.thumbnail !== 'string') return []
     seen.add(item.videoId)
@@ -42,6 +78,7 @@ export async function searchSongs(query: string, signal?: AbortSignal, options?:
       thumbnail: item.thumbnail,
       ...(Number.isInteger(item.year) && item.year >= 1000 && item.year <= 2100 ? { year: item.year } : {}),
       embeddability: item.embeddability === 'eligible' ? 'eligible' : 'unknown',
+      ...(item.matchQuality === 'close' || item.matchQuality === 'variant' || item.matchQuality === 'other' ? { matchQuality: item.matchQuality } : {}),
       ...(typeof item.durationSeconds === 'number' && Number.isFinite(item.durationSeconds) && item.durationSeconds > 0
         ? { durationSeconds: Math.round(item.durationSeconds) } : {}),
     }]

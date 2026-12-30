@@ -11,8 +11,10 @@ from openai import OpenAI
 # directly. Keep both entrypoints working.
 if __package__:
     from .youtube_screening import YouTubeScreening, thumbnail_url, valid_region, valid_video_id
+    from .song_candidates import rank_candidates
 else:
     from youtube_screening import YouTubeScreening, thumbnail_url, valid_region, valid_video_id
+    from song_candidates import rank_candidates
 
 DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "dist")
 
@@ -81,17 +83,20 @@ def health():
 
 
 def _music_catalog_candidates(query):
-    # Search metadata (title, credited artist, supplied year), not audio.
-    # Screen more candidates when the official metadata service is configured.
+    # Query both the recording catalog and video catalog. The song catalog
+    # has stronger title/artist metadata; both still require official screening.
+    results = []
     limit = 16 if youtube_screening.configured else 8
-    try:
-        results = yt.search(query, filter="videos", limit=limit)[:limit]
-    except Exception as exc:
-        app.logger.warning("Song search upstream error (%s)", type(exc).__name__)
-        return []
+    for kind in ("songs", "videos"):
+        try:
+            rows = yt.search(query, filter=kind, limit=limit)
+            if isinstance(rows, list):
+                results.extend(rows[:limit])
+        except Exception as exc:
+            app.logger.warning("Song search upstream error (%s)", type(exc).__name__)
     mapped = []
     for item in results:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or item.get("isAvailable") is False:
             continue
         video_id, title = item.get("videoId"), item.get("title")
         if not valid_video_id(video_id) or not isinstance(title, str) or not title.strip():
@@ -109,7 +114,7 @@ def _music_catalog_candidates(query):
             "videoId": video_id, "title": title[:240], "artist": artists,
             "thumbnail": thumbnail_url(item.get("thumbnails")), "year": year,
         })
-    return mapped
+    return rank_candidates(query, mapped)
 
 
 @app.route("/api/search", methods=["GET"])
@@ -123,20 +128,30 @@ def search_songs():
     if not valid_region(region):
         return jsonify({"error": "Region must be a two-letter country code."}), 400
     alternatives = request.args.get("alternatives") == "1"
+    # IDs only, bounded. A previously rejected upload is excluded before
+    # truncation; exclusions never become part of a provider query.
+    exclude_raw = request.args.get("exclude", "")
+    excludes = exclude_raw.split(",") if exclude_raw else []
+    if len(excludes) > 32 or not all(valid_video_id(value) for value in excludes):
+        return jsonify({"error": "Invalid playback exclusion list."}), 400
+    excluded = set(excludes)
     if not _allow_upstream("search"):
         return jsonify([]), 429, {"Retry-After": "60"}
 
     try:
-        canonical = _music_catalog_candidates(query)
-        screened = youtube_screening.screen(canonical, region)
+        canonical = [row for row in _music_catalog_candidates(query) if row["videoId"] not in excluded]
+        screened = rank_candidates(query, youtube_screening.screen(canonical, region))
         eligible_count = sum(row["embeddability"] == "eligible" for row in screened)
+        strong_eligible = any(row["embeddability"] == "eligible" and row["matchQuality"] == "close" and
+                              row.get("durationSeconds", 30) >= 30 for row in screened)
         # Avoid depleting search.list's much smaller daily quota on ordinary
         # typeahead. Use it when the catalog had no candidates, all were known
         # blocked, when a successful check yielded sparse eligible candidates,
         # or the player explicitly requests replacement versions.
-        supplement = alternatives or not canonical or not screened or 0 < eligible_count < 3
+        supplement = (alternatives or not canonical or not screened or 0 < eligible_count < 3 or
+                      (eligible_count >= 3 and not strong_eligible and len(query) >= 5))
         if youtube_screening.configured and supplement:
-            extras = youtube_screening.filtered_search(query, region)
+            extras = [row for row in youtube_screening.filtered_search(query, region) if row["videoId"] not in excluded]
             if extras:
                 # Canonical catalog fields always win for matching video IDs.
                 # Supplemental upload titles remain distinct explicit choices;
@@ -148,7 +163,7 @@ def search_songs():
                     merged = [by_id.get(row["videoId"], row) for row in extras] + canonical
                 else:
                     merged = canonical + extras
-                screened = youtube_screening.screen(merged, region)
+                screened = rank_candidates(query, youtube_screening.screen(merged, region))
         return jsonify(screened[:8])
     except Exception as exc:
         app.logger.warning("Song search metadata error (%s)", type(exc).__name__)

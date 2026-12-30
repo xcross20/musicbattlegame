@@ -192,7 +192,7 @@ class YouTubeScreening:
     def screen(self, candidates, region):
         """Screen a bounded batch; exclude successful negative checks only."""
         unique = {}
-        for candidate in candidates[:24]:
+        for candidate in candidates[:40]:
             if isinstance(candidate, dict) and valid_video_id(candidate.get("videoId")):
                 unique.setdefault(candidate["videoId"], candidate)
         outcomes = {}

@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from server.youtube_screening import YouTubeScreening, classify_video, duration_seconds
+from server.song_candidates import match_quality, rank_candidates
 
 api = importlib.import_module("server.app")
 
@@ -49,6 +50,17 @@ class ClassificationTests(unittest.TestCase):
                               ("P1DT2H", 93600), ("PT0S", 0), ("bad", None), (None, None), ("PT", None)):
             with self.subTest(raw=raw):
                 self.assertEqual(duration_seconds(raw), expected)
+
+    def test_variant_search_is_intent_sensitive_and_short_candidates_rank_lower(self):
+        row = {"title": "Solar Flare (remix)", "artist": "Example Artist"}
+        self.assertEqual(match_quality("Solar Flare Example Artist", row), "variant")
+        self.assertEqual(match_quality("Solar Flare Example Artist remix", row), "close")
+        ranks = rank_candidates("Solar Flare", [
+            {**row, "videoId": "testVideo01", "durationSeconds": 210, "embeddability": "eligible"},
+            {"title": "Solar Flare", "artist": "Example Artist", "videoId": "testVideo02", "durationSeconds": 19, "embeddability": "eligible"},
+            {"title": "Solar Flare", "artist": "Example Artist", "videoId": "testVideo03", "durationSeconds": 210, "embeddability": "eligible"},
+        ])
+        self.assertEqual([r["videoId"] for r in ranks], ["testVideo03", "testVideo02", "testVideo01"])
 
     def test_privacy_embeddability_age_live_and_region(self):
         for kwargs, expected in (
@@ -165,6 +177,49 @@ class ScreeningApiTests(unittest.TestCase):
         self.assertEqual([row["videoId"] for row in result.json[:2]], ["testVideo10", "testVideo01"])
         self.assertEqual(result.json[1]["title"], "Canonical 1")
         self.assertEqual(result.json[1]["artist"], "Synthetic artist")
+
+    def test_song_catalog_matching_beats_instrumentals_and_unrelated_results(self):
+        self.yt.search.side_effect = [
+            [candidate("testVideo01", "Solar Flare", "Example Artist")],
+            [candidate("testVideo02", "Solar Flare (instrumental)", "Example Artist"),
+             candidate("testVideo03", "Different Song", "Example Artist"),
+             candidate("testVideo04", "Solar Flare", "Example Artist"),
+             {**candidate("testVideo05", "Solar Flare", "Example Artist"), "isAvailable": False}],
+        ]
+        self.get.return_value = response([metadata(f"testVideo{i:02d}") for i in range(1,5)])
+        result = self.search(q="Solar Flare Example Artist")
+        self.assertEqual([r["videoId"] for r in result.json], ["testVideo01", "testVideo04", "testVideo02", "testVideo03"])
+        self.assertEqual([r["matchQuality"] for r in result.json], ["close", "close", "variant", "other"])
+        self.assertEqual([c.kwargs["filter"] for c in self.yt.search.call_args_list], ["songs", "videos"])
+        self.get.assert_called_once()
+
+    def test_no_relevant_eligible_candidate_supplements_even_many_eligible_variants(self):
+        self.yt.search.side_effect = [[], [
+            candidate("testVideo01", "Solar Flare (instrumental)", "Example Artist"),
+            candidate("testVideo02", "Different Song", "Example Artist"),
+            candidate("testVideo03", "Solar Flare (live)", "Example Artist"),
+        ]]
+        self.get.side_effect = [
+            response([metadata(f"testVideo{i:02d}") for i in range(1,4)]),
+            response([official("testVideo04", "Example Artist - Solar Flare (Official Video)")]),
+            response([metadata("testVideo04")]),
+        ]
+        result = self.search(q="Solar Flare Example Artist")
+        self.assertEqual(result.json[0]["videoId"], "testVideo04")
+        self.assertEqual(result.json[0]["matchQuality"], "close")
+        self.assertEqual(self.get.call_count, 3)
+        self.assertEqual(self.get.call_args_list[1].kwargs["params"]["videoSyndicated"], "true")
+
+    def test_failed_ids_excluded_before_limit_and_never_sent_to_upstream_query(self):
+        ids = [f"testVideo{i:02d}" for i in range(1,13)]
+        self.yt.search.return_value = [candidate(id_) for id_ in ids]
+        self.get.return_value = response([metadata(id_) for id_ in ids[8:]])
+        result = self.search(q="Synthetic selection", exclude=",".join(ids[:8]))
+        self.assertEqual([r["videoId"] for r in result.json], ids[8:])
+        self.assertEqual(self.get.call_args.kwargs["params"]["id"], ",".join(ids[8:]))
+        before = self.get.call_count
+        self.assertEqual(self.search(exclude="invalid").status_code, 400)
+        self.assertEqual(self.get.call_count, before)
 
     def test_quota_failure_unknown_and_cooldown(self):
         self.get.return_value = response(code=403)

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { searchSongs, type SongResult } from '../lib/api'
+import { searchSongs, songEmbeddingLabel, songMatchLabel, rememberRejectedUpload, type SongResult } from '../lib/api'
 import type { PlaybackFailure, SongPick } from '../types'
 import type { SoloProgress } from '../gameState'
 import { canRetryPlayback } from '../gameState'
 
 const reasons: Record<PlaybackFailure['reason'], { title: string; detail: string }> = {
-  restricted: {title:'Embedding restricted by YouTube',detail:'This upload is not permitted in an embedded player. Try another permitted upload of the same recording, or play it on the official watch page.'},
+  restricted: {title:'Embedding restricted by YouTube',detail:'YouTube refused playback of this upload, even if its metadata permits embedding. It will be excluded from future searches in this tab for six hours. Pick another version of the same recording that YouTube permits, or use the official watch page.'},
   'not-found': {title:'Video not available',detail:'The upload may have been removed, made private, or become unavailable. Try another version of the same recording.'},
   'client-identity': {title:'YouTube could not identify the player',detail:'The browser may be blocking the embedding request. Retry after allowing the page’s normal referrer, or use the official watch page.'},
   invalid: {title:'Invalid video selection',detail:'The player cannot load this video identifier. Choose a different permitted version of your locked song.'},
@@ -59,6 +59,11 @@ export default function PlaybackRecovery({ original, current, progress, onRetry,
   const failure=progress.failure
   const watch=current?.videoId ? officialWatchUrl(current.videoId,progress.position) : null
   useEffect(()=>()=>abort.current?.abort(),[])
+  // Also migrate a previously persisted failure from a V2.4 match.
+  useEffect(()=>{
+    if(current?.videoId&&failure&&['restricted','not-found','invalid'].includes(failure.reason))
+      rememberRejectedUpload(current.videoId)
+  },[current?.videoId,failure?.reason])
   const find=async()=>{
     if(!hasSong||loading)return
     abort.current?.abort()
@@ -67,7 +72,7 @@ export default function PlaybackRecovery({ original, current, progress, onRetry,
     setLoading(true);setSearched(false);setResults([])
     try {
       const q=[original?.title,original?.artist].filter(Boolean).join(' ').slice(0,160)
-      const data=await searchSongs(q,controller.signal,{alternatives:true})
+      const data=await searchSongs(q,controller.signal,{alternatives:true,exclude:[...progress.failedVideoIds,...(current?.videoId?[current.videoId]:[])]})
       if(controller.signal.aborted)return
       setResults(data.filter(item=>item.videoId!==current?.videoId&&!progress.failedVideoIds.includes(item.videoId)))
       setSearched(true)
@@ -109,7 +114,8 @@ export default function PlaybackRecovery({ original, current, progress, onRetry,
         <div className="min-w-0 flex-1">
           <div className="text-sm font-bold break-words text-white">{candidate.title}</div>
           {candidate.artist&&<div className="text-xs text-white/65 break-words">{candidate.artist}</div>}
-          <p className={`text-xs mt-1 ${candidate.embeddability==='eligible'?'text-lime-200':'text-amber-200'}`}>{candidate.embeddability==='eligible'?'Embedding allowed (metadata only, not guaranteed)':'Playback not checked'}</p>
+          <p className={`text-xs mt-1 ${candidate.embeddability==='eligible'?'text-lime-200':'text-amber-200'}`}>{songEmbeddingLabel(candidate)}</p>
+          {songMatchLabel(candidate)&&<p className="text-xs text-white/60 mt-1">{songMatchLabel(candidate)}</p>}
         </div>
         <button type="button" onClick={()=>onAlternate(candidate)} className="glass-btn px-3 py-2 border border-white/20 text-sm font-bold shrink-0" aria-label={`Use this version: ${candidate.title}`}>Use this same recording</button>
       </div>)}</div>:<p className="text-sm text-white/65">No other candidates found. You can still play externally or skip the preview.</p>}
