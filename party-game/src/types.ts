@@ -21,8 +21,12 @@ export interface SongPick {
   videoId: string
   thumbnail: string
   year?: number
+  embeddability?: 'eligible' | 'unknown'
+  durationSeconds?: number
 }
 
+export type PlaybackFailureReason = 'restricted' | 'not-found' | 'client-identity' | 'invalid' | 'player' | 'network' | 'stalled'
+export interface PlaybackFailure { reason: PlaybackFailureReason; code?: number }
 export interface PlayerState {
   name: string
   points: number

@@ -1,0 +1,28 @@
+.pick-search-panel { min-width: 0; display: grid; gap: 8px; }
+.pick-search-row { display: flex; gap: 7px; align-items: stretch; }
+.pick-search-button {
+  flex: 0 0 auto; color: #d9ff99; background: #c6ff6512; border: 1px solid #c6ff6540;
+  border-radius: 10px; padding: 10px 12px; font-size: .75rem; font-weight: 800;
+}
+.pick-search-button:hover:not(:disabled) { background: #c6ff6527; }
+.pick-search-button:disabled { opacity: .45; cursor: not-allowed; }
+.pick-search-status { font-size: .72rem; color: #c4cce0; line-height: 1.4; min-height: 1.4em; display: flex; align-items: center; gap: 7px; }
+.pick-search-spinner { width: 13px; height: 13px; border-radius: 50%; flex: 0 0 auto; border: 2px solid #c6ff6530; border-top-color: #c6ff65; animation: pick-search-spin .8s linear infinite; }
+@keyframes pick-search-spin { to { transform: rotate(360deg); } }
+.pick-search-results { max-height: 265px; overflow: auto; border: 1px solid #ffffff26; background: #0d1324; border-radius: 12px; }
+.pick-search-result {
+  width: 100%; display: flex; align-items: center; gap: 10px; text-align: left;
+  padding: 11px 12px; border-bottom: 1px solid #ffffff16;
+  transition: background .13s ease; min-height: 64px;
+}
+.pick-search-result:last-child { border-bottom: none; }
+.pick-search-result:hover { background: #202b43; }
+.pick-search-result:focus-visible { outline-offset: -3px; }
+.pick-result-thumb { width: 58px; height: 40px; object-fit: cover; border-radius: 6px; flex: 0 0 auto; }
+.pick-result-title { font-size: .83rem; font-weight: 780; line-height: 1.25; color: #f6f8ff; overflow-wrap: anywhere; }
+.pick-result-artist { color: #b9c4d8; font-size: .72rem; line-height: 1.3; overflow-wrap: anywhere; margin: 3px 0; }
+.pick-result-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; color: #aeb9cd; font-size: .65rem; font-variant-numeric: tabular-nums; }
+.pick-result-badge { padding: 3px 6px; background: #ffffff0b; border: 1px solid #ffffff27; border-radius: 5px; color: #cbd4e3; font-size: .65rem; font-weight: 700; }
+.pick-result-eligible { background: #c6ff6514; color: #c6ff9e; border-color: #c6ff6545; }
+.pick-result-select { flex: 0 0 auto; color: #d8ffa7; font-weight: 800; font-size: 1rem; }
+@media(max-width: 400px) { .pick-result-thumb { width: 43px; height: 34px; } .pick-search-result { gap: 7px; padding: 9px; } }

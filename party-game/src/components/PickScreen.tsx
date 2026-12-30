@@ -3,11 +3,12 @@ import { motion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
 import Countdown from './Countdown'
 import GameNav from './GameNav'
-import { searchSongs, type SongResult } from '../lib/api'
+import { normalizeSongQuery, rankSongResults, searchSongs, songEmbeddingLabel, type SongResult } from '../lib/api'
 import type { GameState } from '../App'
 import LifelineCard, { POWER_UPS, type PowerUp } from './LifelineCard'
 import { activePlayer, beginReveal, changeDraft, consumeLifeline, lockPick, startTurn as beginTurn, swapLockedPick } from '../gameState'
 import type { Phase, PlayerKey } from '../types'
+import './PickScreen.css'
 
 
 const ACCENTS: Record<PlayerKey, { text: string; ring: string; soft: string; gradient: string }> = {
@@ -41,51 +42,98 @@ export default function PickScreen({
   const draft = state.drafts[turn]
   const [suggestions, setSuggestions] = useState<SongResult[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
-  const [searching, setSearching] = useState(false)
+  const [searchStatus, setSearchStatus] = useState<'idle' | 'searching' | 'results' | 'empty' | 'error'>('idle')
+  const searchCache = useRef(new Map<string, SongResult[]>())
+  const queryKeyRef = useRef('')
+  const startSearchRef = useRef<(() => void) | null>(null)
   const requestRef = useRef<AbortController | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const suggestionsRef = useRef<HTMLDivElement | null>(null)
 
   const cancelSearch = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = null
     requestRef.current?.abort()
+    requestRef.current = null
+    startSearchRef.current = null
+    queryKeyRef.current = ''
   }, [])
 
   useEffect(() => {
     cancelSearch()
     setSuggestions([])
     setShowSuggestions(false)
-    setSearching(false)
+    setSearchStatus('idle')
+    searchCache.current.clear()
     return cancelSearch
   }, [turn, stage, cancelSearch])
 
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (suggestionsRef.current && !suggestionsRef.current.contains(e.target as Node)) setShowSuggestions(false)
+  const queueSearch = (value: string, immediately = false) => {
+    const clean = normalizeSongQuery(value)
+    const key = clean.toLocaleLowerCase()
+    if (clean.length < 2) {
+      cancelSearch()
+      setSuggestions([])
+      setShowSuggestions(false)
+      setSearchStatus('idle')
+      return
     }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
-
-  const handleInput = (value: string) => {
-    setState(s => changeDraft(s, turn, { query: value, selected: null }))
+    const cached = searchCache.current.get(key)
+    if (cached) {
+      cancelSearch()
+      setSuggestions(cached)
+      setShowSuggestions(cached.length > 0)
+      setSearchStatus(cached.length > 0 ? 'results' : 'empty')
+      return
+    }
+    // Enter / explicit search can flush a pending debounce but never duplicate an in-flight request.
+    if (queryKeyRef.current === key && requestRef.current) {
+      if (immediately && timerRef.current && startSearchRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+        startSearchRef.current()
+      }
+      return
+    }
     cancelSearch()
     setSuggestions([])
     setShowSuggestions(false)
-    setSearching(!!value.trim())
-    if (!value.trim()) return
+    setSearchStatus('searching')
     const controller = new AbortController()
     requestRef.current = controller
-    timerRef.current = setTimeout(async () => {
+    queryKeyRef.current = key
+    const start = async () => {
+      timerRef.current = null
+      startSearchRef.current = null
       try {
-        const results = await searchSongs(value, controller.signal)
-        if (!controller.signal.aborted) {
-          setSuggestions(results)
-          setShowSuggestions(results.length > 0)
+        const results = rankSongResults(await searchSongs(clean, controller.signal))
+        if (controller.signal.aborted || requestRef.current !== controller) return
+        // Cache this turn's completed queries, not private picks or permanent account data.
+        if (searchCache.current.size >= 20) {
+          const oldest = searchCache.current.keys().next().value
+          if (oldest !== undefined) searchCache.current.delete(oldest)
         }
-      } catch { /* typed pick remains available */ }
-      finally { if (!controller.signal.aborted) setSearching(false) }
-    }, 300)
+        searchCache.current.set(key, results)
+        setSuggestions(results)
+        setShowSuggestions(results.length > 0)
+        setSearchStatus(results.length > 0 ? 'results' : 'empty')
+      } catch {
+        if (!controller.signal.aborted && requestRef.current === controller) {
+          setSearchStatus('error')
+        }
+      } finally {
+        if (requestRef.current === controller) {
+          requestRef.current = null
+          queryKeyRef.current = ''
+        }
+      }
+    }
+    startSearchRef.current = start
+    if (immediately) void start()
+    else timerRef.current = setTimeout(start, 425)
+  }
+  const handleInput = (value: string) => {
+    setState(s => changeDraft(s, turn, { query: value, selected: null }))
+    queueSearch(value)
   }
 
   const chooseSuggestion = (song: SongResult) => {
@@ -93,7 +141,7 @@ export default function PickScreen({
     setState(s => changeDraft(s, turn, { query: song.title, selected: song }))
     setSuggestions([])
     setShowSuggestions(false)
-    setSearching(false)
+    setSearchStatus('idle')
   }
 
   const finishTurn = (key: PlayerKey) => {
@@ -108,14 +156,14 @@ export default function PickScreen({
     cancelSearch()
     setSuggestions([])
     setShowSuggestions(false)
-    setSearching(false)
+    setSearchStatus('idle')
     setState(s => swapLockedPick(s, key))
   }
   const playerName = turn === 'p1' ? state.player1.name : state.player2.name
   const other = turn === 'p1' ? 'p2' : 'p1'
   const otherName = turn === 'p1' ? state.player2.name : state.player1.name
   const accent = ACCENTS[turn]
-  const panel = { ...draft, suggestions, showSuggestions, searching }
+  const panel = { ...draft, suggestions, showSuggestions, searchStatus }
   const hasPick = !!(panel.selected || panel.query.trim())
   const pickTitle = panel.selected ? panel.selected.title : panel.query.trim() || 'Nothing picked yet'
   const pickArtist = panel.selected?.artist || ''
@@ -234,39 +282,57 @@ export default function PickScreen({
                 {notes.map((note, idx) => <li key={idx}>{note}</li>)}
               </ul>}
 
-              <div className="relative" ref={suggestionsRef}>
-                <input
-                  type="text"
-                  value={panel.query}
-                  onChange={e => handleInput(e.target.value)}
-                  placeholder="Search a song..." aria-label="Search a song" maxLength={160}
-                  autoFocus
-                  className="w-full px-3 py-3 glass-input text-white placeholder-white/25 text-sm"
-                />
-                {panel.searching && (
-                  <div className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 border-2 border-purple-400/40 border-t-purple-400 rounded-full animate-spin" />
-                )}
+              <div className="pick-search-panel">
+                <div className="pick-search-row">
+                  <input
+                    type="text"
+                    value={panel.query}
+                    onChange={e => handleInput(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); queueSearch(panel.query, true) } }}
+                    placeholder="Search a song..." aria-label="Search a song" maxLength={160}
+                    autoFocus
+                    className="min-w-0 flex-1 px-3 py-3 glass-input text-white placeholder-white/40 text-sm"
+                  />
+                  <button
+                    type="button" className="pick-search-button"
+                    disabled={normalizeSongQuery(panel.query).length < 2}
+                    onClick={() => queueSearch(panel.query, true)}
+                  >Find videos</button>
+                </div>
+                <div className="pick-search-status" aria-live="polite">
+                  {panel.searchStatus === 'searching' ? <>
+                    <span className="pick-search-spinner" aria-hidden="true" /> Searching for matching videos…
+                  </> : panel.searchStatus === 'empty'
+                    ? 'No matching videos found. Try title + artist, or lock in your typed song.'
+                    : panel.searchStatus === 'error'
+                    ? 'Video search is temporarily unavailable. Retry or lock in your typed song.'
+                    : panel.searchStatus === 'results'
+                    ? 'Select a video below. Embedding metadata is not a guarantee of playback.'
+                    : panel.selected
+                    ? 'Video selected. Actual playback will be checked during reveal.'
+                    : 'Type at least 2 characters to search. You can also lock in a song manually.'}
+                </div>
                 {panel.showSuggestions && panel.suggestions.length > 0 && (
-                  <div className="absolute z-50 w-full mt-1 rounded-xl overflow-hidden border border-white/[0.08] bg-gray-900/95 backdrop-blur-xl shadow-2xl max-h-56 overflow-y-auto">
-                    {panel.suggestions.map((song, idx) => (
+                  <div className="pick-search-results" aria-label="Matching song videos">
+                    {panel.suggestions.map(song => (
                       <button
-                        key={`${song.videoId}-${idx}`}
+                        key={song.videoId}
+                        type="button"
                         onClick={() => chooseSuggestion(song)}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/[0.06] transition-colors border-b border-white/[0.04] last:border-b-0"
+                        className="pick-search-result"
                       >
-                        {song.thumbnail && (
-                          <img
-                            src={song.thumbnail}
-                            alt=""
-                            className="w-7 h-7 rounded object-cover flex-shrink-0"
-                          />
-                        )}
+                        {song.thumbnail && <img src={song.thumbnail} alt="" className="pick-result-thumb" />}
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs text-white/90 truncate">{song.title}</div>
-                          {song.artist && (
-                            <div className="text-[10px] text-white/40 truncate">{song.artist}</div>
-                          )}
+                          <div className="pick-result-title">{song.title}</div>
+                          {song.artist && <div className="pick-result-artist">{song.artist}</div>}
+                          <div className="pick-result-meta">
+                            <span className={`pick-result-badge ${song.embeddability === 'eligible' ? 'pick-result-eligible' : ''}`}>
+                              {songEmbeddingLabel(song)}
+                            </span>
+                            {song.durationSeconds !== undefined && <span>{Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2, '0')}</span>}
+                          </div>
                         </div>
+                        <span className="pick-result-select" aria-hidden="true">↵</span>
                       </button>
                     ))}
                   </div>
@@ -276,7 +342,10 @@ export default function PickScreen({
               <div className={`rounded-xl p-3 min-h-[64px] border ${hasPick ? `${accent.soft} ${accent.ring}` : 'bg-white/[0.02] border-white/[0.06]'}`}>
                 <div className="text-[9px] uppercase tracking-[0.15em] text-white/30 mb-1">Your pick</div>
                 <div className="text-sm font-semibold text-white/90 break-words leading-tight">{pickTitle}</div>
-                {pickArtist && <div className="text-[11px] text-white/45 truncate mt-0.5">{pickArtist}</div>}
+                {pickArtist && <div className="text-[11px] text-white/60 truncate mt-0.5">{pickArtist}</div>}
+                {hasPick && <div className="text-[11px] text-white/65 mt-1">
+                  {panel.selected ? `${songEmbeddingLabel(panel.selected)} · Actual playback may vary` : 'Manual pick · no video selected'}
+                </div>}
               </div>
 
               <motion.button

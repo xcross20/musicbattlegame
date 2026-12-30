@@ -3,9 +3,10 @@ import { motion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
 import Countdown from './Countdown'
 import PreviewPlayer from './PreviewPlayer'
+import PlaybackRecovery from './PlaybackRecovery'
 import AiJudgePanel from './AiJudgePanel'
 import GameNav from './GameNav'
-import { advanceReveal, beginDefense, closeDefense, firstReveal, updatePlayback } from '../gameState'
+import { advanceReveal, beginDefense, closeDefense, firstReveal, updatePlayback, playbackPick, markPlaybackFailure, retryPlayback, replacePlaybackVersion, chooseExternalPlayback, returnToEmbed, startManualTimer, resetManualTimer, confirmExternalPlayback } from '../gameState'
 import type { GameState } from '../App'
 import type { Phase, PlayerKey, RoundWinner, SongPick } from '../types'
 
@@ -35,10 +36,11 @@ export default function RevealScreen({
   const first = firstReveal(state.round)
   const progress = state.reveal.playback[solo]
   const soloPick = state.picks[solo]
-  const song1 = state.picks.p1
-  const song2 = state.picks.p2
+  const currentVideo=playbackPick(state,solo)
+  const song1 = playbackPick(state,'p1')
+  const song2 = playbackPick(state,'p2')
   const judging = state.judgeMode === 'ai' && !verdict && !judgeError
-  const advance = (skipped = false) => setState(s => advanceReveal(s, solo, skipped))
+  const advance = (skipped = false) => setState(s => advanceReveal(s, solo, skipped,Date.now(),progress.attempt))
   const endDefense = () => setState(s=>closeDefense(s, defender, defendDeadline))
   const speaker = defender==='p1'?state.player1.name:state.player2.name
 
@@ -78,21 +80,29 @@ export default function RevealScreen({
             <h2 className={`font-display text-3xl sm:text-5xl font-black italic mt-3 ${ACCENTS[solo].text}`}>{solo==='p1'?state.player1.name:state.player2.name}</h2>
             <h3 className="text-2xl sm:text-4xl font-black mt-4 break-words">{soloPick?.title || 'No pick'}</h3>
             <p className="text-white/60 mb-5">{soloPick?.artist}</p>
-            {soloPick?.videoId ? <>
-              <PreviewPlayer key={solo} videoId={soloPick.videoId} seconds={progress.remaining} position={progress.position}
-                onProgress={(remaining,position)=>setState(s=>updatePlayback(s,solo,remaining,position))}
+            {currentVideo?.videoId && !progress.failure && progress.mode==='embed' ? <>
+              <PreviewPlayer key={`${solo}-${progress.attempt}-${currentVideo.videoId}`} videoId={currentVideo.videoId} seconds={progress.remaining} position={progress.position}
+                onProgress={(remaining,position)=>setState(s=>updatePlayback(s,solo,remaining,position,progress.attempt))}
+                onFailure={(reason,code)=>setState(s=>markPlaybackFailure(s,solo,progress.attempt,reason,code))}
                 onDone={()=>advance()} onSkip={()=>advance(true)} />
+              {progress.videoId&&<p className="text-xs text-lime-200/80 mt-2">Alternate video for the same locked song.</p>}
               <div className="text-4xl font-black tabular-nums mt-4" aria-live="off">{Math.ceil(progress.remaining)}s</div>
               <div className="text-xs text-white/50">Verified playback remaining</div>
               <div role="progressbar" aria-label="Preview playback" aria-valuemin={0} aria-valuemax={30} aria-valuenow={Math.floor(30-progress.remaining)} className="h-2 bg-white/10 rounded mt-3">
                 <div className="h-full bg-lime-300 rounded transition-all" style={{width:(30-progress.remaining)/30*100+'%'}}/>
               </div>
               <p className="text-xs text-white/50 mt-2">Preview starts at 1:30 when the track is long enough. The clock counts actual playback, not buffering.</p>
+              <button onClick={()=>setState(s=>chooseExternalPlayback(s,solo,progress.attempt))} className="mt-3 text-sm text-amber-200 underline">Play externally instead</button>
               {progress.remaining <= 0.01 && <button onClick={()=>advance()} className="mt-5 bg-lime-300 text-black font-black px-6 py-3 rounded-lg">Continue →</button>}
-            </>:<>
-              <p className="py-8 text-white/60">No playable preview found for this pick. The host may continue without audio.</p>
-              <button onClick={()=>advance(true)} className="mt-5 bg-lime-300 text-black font-black px-6 py-3 rounded-lg">Continue without preview →</button>
-            </>}
+            </>:<PlaybackRecovery key={`${solo}-${progress.attempt}-${progress.mode}`} original={soloPick} current={currentVideo} progress={progress}
+              onRetry={()=>setState(s=>retryPlayback(s,solo,progress.attempt))}
+              onAlternate={candidate=>setState(s=>replacePlaybackVersion(s,solo,progress.attempt,candidate))}
+              onExternal={()=>setState(s=>chooseExternalPlayback(s,solo,progress.attempt))}
+              onReturn={()=>setState(s=>returnToEmbed(s,solo,progress.attempt))}
+              onStart={()=>setState(s=>startManualTimer(s,solo,progress.attempt))}
+              onReset={()=>setState(s=>resetManualTimer(s,solo,progress.attempt))}
+              onConfirm={()=>setState(s=>confirmExternalPlayback(s,solo,progress.attempt))}
+              onSkip={()=>advance(true)} />}
           </motion.section>
         )}
 
@@ -109,6 +119,8 @@ export default function RevealScreen({
             spotlight={stage==='defend' ? defender==='p1' : undefined}
             allowPlayback={stage==='judge'||stage==='matchup'}
             previewStart={state.reveal.playback.p1.startPosition}
+            hostConfirmed={state.reveal.playback.p1.manualConfirmed}
+            allowEmbed={!state.reveal.playback.p1.failure && !state.reveal.playback.p1.manualConfirmed}
           />
           <SongCard
             key={'p2-'+stage}
@@ -121,6 +133,8 @@ export default function RevealScreen({
             spotlight={stage==='defend' ? defender==='p2' : undefined}
             allowPlayback={stage==='judge'||stage==='matchup'}
             previewStart={state.reveal.playback.p2.startPosition}
+            hostConfirmed={state.reveal.playback.p2.manualConfirmed}
+            allowEmbed={!state.reveal.playback.p2.failure && !state.reveal.playback.p2.manualConfirmed}
           />
         </div>
 
@@ -212,6 +226,8 @@ function SongCard({
   spotlight,
   allowPlayback,
   previewStart,
+  allowEmbed,
+  hostConfirmed,
 }: {
   pick: SongPick | null
   name: string
@@ -222,6 +238,8 @@ function SongCard({
   spotlight?: boolean
   allowPlayback: boolean
   previewStart: number
+  allowEmbed: boolean
+  hostConfirmed: boolean
 }) {
   const accent = ACCENTS[playerKey]
   const [embedKey, setEmbedKey] = useState(0)
@@ -257,7 +275,7 @@ function SongCard({
         )}
 
         <div className="relative rounded-lg overflow-hidden bg-black/40 aspect-video">
-          {visible && pick?.videoId && playing && allowPlayback ? (
+          {visible && pick?.videoId && playing && allowPlayback && allowEmbed ? (
             <iframe
               key={`${pick.videoId}-${embedKey}`}
               width="100%"
@@ -274,7 +292,7 @@ function SongCard({
               {visible && pick?.thumbnail && (
                 <img src={pick.thumbnail} alt="" className="absolute inset-0 w-full h-full object-cover opacity-70" />
               )}
-              {visible && pick?.videoId && allowPlayback && (
+              {visible && pick?.videoId && allowPlayback && allowEmbed && (
                 <button
                   onClick={() => {
                     setEmbedKey(k => k + 1)
@@ -291,6 +309,7 @@ function SongCard({
             </>
           )}
         </div>
+        {hostConfirmed && <p className="mt-2 text-xs text-amber-200/80">Host confirmed external preview; not game-verified.</p>}
         {visible && pick?.videoId && allowPlayback && (
           <a
             href={`https://www.youtube.com/watch?v=${pick.videoId}&t=${Math.floor(previewStart)}s`}

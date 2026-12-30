@@ -4,10 +4,15 @@ import re
 import time
 from collections import deque
 from threading import Lock
-from urllib.parse import urlsplit
 from flask import Flask, request, jsonify, send_from_directory
 from ytmusicapi import YTMusic
 from openai import OpenAI
+# Gunicorn imports server.app, while run-local.sh launches server/app.py
+# directly. Keep both entrypoints working.
+if __package__:
+    from .youtube_screening import YouTubeScreening, thumbnail_url, valid_region, valid_video_id
+else:
+    from youtube_screening import YouTubeScreening, thumbnail_url, valid_region, valid_video_id
 
 DIST_DIR = os.path.join(os.path.dirname(__file__), "..", "dist")
 
@@ -49,6 +54,9 @@ def body_too_large(_error):
     return jsonify({"error": "Request is too large."}), 413
 
 yt = YTMusic()
+youtube_screening = YouTubeScreening(os.environ.get("YOUTUBE_API_KEY"))
+_youtube_region = os.environ.get("YOUTUBE_REGION_CODE", "US").strip().upper()
+YOUTUBE_REGION = _youtube_region if valid_region(_youtube_region) else "US"
 
 API_KEY = os.environ.get("OPENAI_API_KEY") or os.environ.get("AI_INTEGRATIONS_OPENAI_API_KEY")
 BASE_URL = os.environ.get("OPENAI_BASE_URL") or os.environ.get("AI_INTEGRATIONS_OPENAI_BASE_URL")
@@ -68,7 +76,40 @@ def health():
         "status": "ok",
         "judge": bool(openai_client),
         "model": MODEL if openai_client else None,
+        "youtubeScreening": youtube_screening.configured,
     })
+
+
+def _music_catalog_candidates(query):
+    # Search metadata (title, credited artist, supplied year), not audio.
+    # Screen more candidates when the official metadata service is configured.
+    limit = 16 if youtube_screening.configured else 8
+    try:
+        results = yt.search(query, filter="videos", limit=limit)[:limit]
+    except Exception as exc:
+        app.logger.warning("Song search upstream error (%s)", type(exc).__name__)
+        return []
+    mapped = []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        video_id, title = item.get("videoId"), item.get("title")
+        if not valid_video_id(video_id) or not isinstance(title, str) or not title.strip():
+            continue
+        artist_items = item.get("artists")
+        artists = ", ".join(
+            a["name"][:160] for a in (artist_items if isinstance(artist_items, list) else [])
+            if isinstance(a, dict) and isinstance(a.get("name"), str)
+        )[:240]
+        try:
+            year = _validate_year(item.get("year"))
+        except ValueError:
+            year = None
+        mapped.append({
+            "videoId": video_id, "title": title[:240], "artist": artists,
+            "thumbnail": thumbnail_url(item.get("thumbnails")), "year": year,
+        })
+    return mapped
 
 
 @app.route("/api/search", methods=["GET"])
@@ -78,55 +119,39 @@ def search_songs():
         return jsonify([])
     if len(query) > 160:
         return jsonify({"error": "Search query is too long."}), 400
+    region = request.args.get("region", YOUTUBE_REGION).strip().upper()
+    if not valid_region(region):
+        return jsonify({"error": "Region must be a two-letter country code."}), 400
+    alternatives = request.args.get("alternatives") == "1"
     if not _allow_upstream("search"):
-        # The existing frontend falls back to a manual pick when search fails.
         return jsonify([]), 429, {"Retry-After": "60"}
 
     try:
-        results = yt.search(query, filter="videos", limit=8)[:8]
-        mapped = []
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-            video_id = item.get("videoId", "")
-            title = item.get("title", "")
-            if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-                continue
-            if not isinstance(title, str) or not title.strip():
-                continue
-            artist_items = item.get("artists")
-            artists = ", ".join(
-                a["name"][:160] for a in (artist_items if isinstance(artist_items, list) else [])
-                if isinstance(a, dict) and isinstance(a.get("name"), str)
-            )[:240]
-            thumb_url = ""
-            thumbnails = item.get("thumbnails")
-            for thumbnail in reversed(thumbnails if isinstance(thumbnails, list) else []):
-                candidate = thumbnail.get("url") if isinstance(thumbnail, dict) else None
-                if isinstance(candidate, str) and len(candidate) <= 2048:
-                    try:
-                        url = urlsplit(candidate)
-                        if (url.scheme == "https" and url.hostname and
-                            (url.hostname == "ytimg.com" or url.hostname.endswith(".ytimg.com") or
-                             url.hostname == "googleusercontent.com" or url.hostname.endswith(".googleusercontent.com"))):
-                            thumb_url = candidate
-                            break
-                    except ValueError:
-                        continue
-            try:
-                year = _validate_year(item.get("year"))
-            except ValueError:
-                year = None
-            mapped.append({
-                "videoId": video_id,
-                "title": title[:240],
-                "artist": artists,
-                "thumbnail": thumb_url,
-                "year": year,
-            })
-        return jsonify(mapped)
-    except Exception as e:
-        app.logger.warning("Song search upstream error (%s)", type(e).__name__)
+        canonical = _music_catalog_candidates(query)
+        screened = youtube_screening.screen(canonical, region)
+        eligible_count = sum(row["embeddability"] == "eligible" for row in screened)
+        # Avoid depleting search.list's much smaller daily quota on ordinary
+        # typeahead. Use it when the catalog had no candidates, all were known
+        # blocked, when a successful check yielded sparse eligible candidates,
+        # or the player explicitly requests replacement versions.
+        supplement = alternatives or not canonical or not screened or 0 < eligible_count < 3
+        if youtube_screening.configured and supplement:
+            extras = youtube_screening.filtered_search(query, region)
+            if extras:
+                # Canonical catalog fields always win for matching video IDs.
+                # Supplemental upload titles remain distinct explicit choices;
+                # never auto-assign them to a previously selected song.
+                if alternatives:
+                    # Replacement mode prioritizes official alternatives but
+                    # still substitutes the canonical metadata for known IDs.
+                    by_id = {row["videoId"]: row for row in canonical}
+                    merged = [by_id.get(row["videoId"], row) for row in extras] + canonical
+                else:
+                    merged = canonical + extras
+                screened = youtube_screening.screen(merged, region)
+        return jsonify(screened[:8])
+    except Exception as exc:
+        app.logger.warning("Song search metadata error (%s)", type(exc).__name__)
         return jsonify([])
 
 
