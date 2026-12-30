@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import Confetti from 'react-confetti'
 import SceneBackground from './SceneBackground'
 import GameNav from './GameNav'
@@ -16,6 +16,7 @@ export default function WinnerScreen({
   onPlayAgain: () => void
   onJump: (phase: Phase) => void
 }) {
+  const reducedMotion = useReducedMotion()
   const { player1, player2, roundWinner, champion, round, targetPoints } = state
   const matchOver = champion !== null
   const winnerName =
@@ -44,19 +45,19 @@ export default function WinnerScreen({
         p2Points={player2.points}
         round={round}
       />
-      <Confetti
+      {!reducedMotion && <Confetti
         numberOfPieces={matchOver ? 350 : 180}
         recycle={false}
-        style={{ position: 'fixed', top: 0, left: 0, zIndex: 50 }}
-      />
+        style={{ position: 'fixed', top: 0, left: 0, zIndex: 50, pointerEvents: 'none' }}
+      />}
 
       <motion.div
         initial={{ opacity: 0, y: 20, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        className="relative z-10 w-full max-w-md mx-auto my-auto glass-card-elevated p-8 sm:p-10 text-center"
+        className="relative z-10 w-[calc(100%-2rem)] max-w-2xl mx-auto my-auto glass-card-elevated p-6 sm:p-12 text-center border-t-4 border-amber-300/70"
       >
         <motion.div
-          animate={{ y: [0, -8, 0] }}
+          animate={reducedMotion ? {} : { y: [0, -8, 0] }}
           transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
           className="inline-flex items-center justify-center w-20 h-20 rounded-full mb-5"
           style={{
@@ -87,13 +88,13 @@ export default function WinnerScreen({
         </div>
 
         {matchOver ? (
-          <h1 className="font-display text-4xl sm:text-5xl font-bold gradient-text-gold mb-2">
+          <h1 className="font-display text-4xl sm:text-7xl font-bold gradient-text-gold break-words mb-2">
             {championName}
           </h1>
         ) : isTie ? (
           <h1 className="font-display text-4xl font-bold text-white/80 mb-2">It&apos;s a tie</h1>
         ) : (
-          <h1 className="font-display text-4xl sm:text-5xl font-bold mb-2" style={{ color: accent.color }}>
+          <h1 className="font-display text-4xl sm:text-6xl font-bold mb-2 break-words" style={{ color: accent.color }}>
             {winnerName}
           </h1>
         )}

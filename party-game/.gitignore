@@ -7,3 +7,6 @@ __pycache__/
 .local-frontend.log
 .env
 .DS_Store
+
+test-results/
+playwright-report/
