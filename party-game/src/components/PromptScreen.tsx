@@ -63,6 +63,7 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
   })
   const shown = board.flatMap(f => f.tiles)
   const drawPool = shown.filter(p => p.id !== selectedId)
+  const single = state.categoryMode === 'single'
   const canDraw = !frozen && !busy && drawPool.length > 0
   const canVeto = !frozen && !busy && state.promptSelected && available.some(p => p.id !== selectedId)
 
@@ -149,7 +150,7 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
           {vetoOpen && <section id="board-veto-details" className="board-veto-details" aria-label={`${playerName(vetoOpen)} category veto details`}>
             <div>
               <h2>{playerName(vetoOpen)} · Category Veto</h2>
-              <p>{!vetoRemaining(vetoOpen) ? 'Used for this match.' : frozen ? 'This category is locked. Save your veto for a future round.' : !state.promptSelected ? 'Select a category first. Use this once per game to force a new draw.' : !canVeto ? 'No other category is available.' : 'Reject the selected category and draw a different one. Once per game.'}</p>
+              <p>{!vetoRemaining(vetoOpen) ? 'Used for this match.' : frozen ? (single ? 'The category is locked for the whole match. Vetoes can only be used before the first lock-in.' : 'This category is locked. Save your veto for a future round.') : !state.promptSelected ? 'Select a category first. Use this once per game to force a new draw.' : !canVeto ? 'No other category is available.' : 'Reject the selected category and draw a different one. Once per game.'}</p>
             </div>
             <button type="button"
               className="board-secondary board-veto-action"
@@ -175,7 +176,7 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
           <button type="button" className="board-secondary" disabled={busy || !!term} onClick={() => setExpanded(allExpanded ? [] : families.map(f => f.kind))}>{allExpanded ? 'Featured board' : 'All categories'}</button>
           <button type="button" className="board-primary board-draw" disabled={!canDraw} onClick={draw}>{busy ? 'DRAWING…' : '⚡ RANDOM DRAW'}</button>
         </div>
-        <div className="board-meta" aria-live="polite"><span>{term ? `${matches.length} results` : `${availableCount} unused categories`}</span><span>{frozen ? 'Category locked · Round in progress' : 'Choose a tile or let fate decide'}</span></div>
+        <div className="board-meta" aria-live="polite"><span>{term ? `${matches.length} results` : `${availableCount} unused categories`}</span><span>{single ? (frozen ? 'One category locked for the entire match' : 'Choose one category for the entire match') : frozen ? 'Category locked · Round in progress' : 'Choose a tile or let fate decide'}</span></div>
 
         {empty ? <section className="board-empty" role="status"><h2>{term ? 'No categories match' : 'Every category has been played'}</h2><p>{term ? 'Try a different search.' : 'Start a new match to reset the board.'}</p>{term && <button className="board-secondary" onClick={() => setQuery('')}>Clear search</button>}</section> : (
           <div className={`board-families ${busy ? 'board-drawing' : ''} ${drawLanding ? 'board-draw-landing' : ''}`} aria-busy={busy}>
@@ -202,7 +203,7 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump, 
         )}
         <div className="board-selection" aria-live="polite">
           <div className="board-selection-copy">
-            <span className="board-selection-label">{busy ? 'DRAW IN PROGRESS' : frozen ? 'LOCKED CATEGORY' : 'SELECTED CATEGORY'}</span>
+            <span className="board-selection-label">{busy ? 'DRAW IN PROGRESS' : frozen ? (single ? 'LOCKED MATCH CATEGORY' : 'LOCKED CATEGORY') : (single ? 'MATCH CATEGORY' : 'SELECTED CATEGORY')}</span>
             <h2>{busy ? (drawLanding ? 'The battleground is chosen…' : 'Finding your battleground…') : state.promptSelected ? state.prompt.text : 'Choose your battleground'}</h2>
             {!busy && state.prompt.hint && <p>{state.prompt.hint}</p>}
           </div>

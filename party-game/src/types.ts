@@ -1,5 +1,6 @@
 export type Phase = 'home' | 'setup' | 'prompt' | 'pick' | 'reveal' | 'winner'
 export type JudgeMode = 'ai' | 'human' | 'crowd'
+export type CategoryMode = 'single' | 'rotation'
 export type PlayerKey = 'p1' | 'p2'
 export type PromptKind = 'situation' | 'era' | 'mood' | 'genre'
 export type RoundWinner = 'p1' | 'p2' | 'tie'

@@ -1,6 +1,6 @@
 import { categoryLibrary, isUsedPrompt } from './lib/categoryLibrary'
 import { PREVIEW_START_SECONDS } from './lib/playback'
-import type { AiVerdict, JudgeMode, LifelineFlags, Phase, PlayerKey, PlayerState, Prompt, RoundWinner, SongPick, PlaybackFailure, PlaybackFailureReason } from './types'
+import type { AiVerdict, JudgeMode, CategoryMode, LifelineFlags, Phase, PlayerKey, PlayerState, Prompt, RoundWinner, SongPick, PlaybackFailure, PlaybackFailureReason } from './types'
 import { DEFEND_SECONDS, PICK_SECONDS, TIME_OUT_BONUS } from './types'
 
 export interface Draft { query: string; selected: SongPick | null }
@@ -40,6 +40,7 @@ export interface GameState {
   player2: PlayerState
   judgeMode: JudgeMode
   targetPoints: number
+  categoryMode: CategoryMode
   defenseEnabled: boolean
   round: number
   prompt: Prompt
@@ -63,6 +64,7 @@ export interface GameConfig {
   player2Name: string
   judgeMode: JudgeMode
   targetPoints: number
+  categoryMode: CategoryMode
   defenseEnabled: boolean
 }
 const placeholder: Prompt = { id: 'none', text: 'Pick a category', kind: 'mood' }
@@ -86,7 +88,7 @@ const freshLifelines = (): LifelineFlags => ({
 export function freshGame(): GameState {
   return {
     schemaVersion: 2, gameId: null, phase: 'home', player1: { name: 'Player 1', points: 0 },
-    player2: { name: 'Player 2', points: 0 }, judgeMode: 'ai', targetPoints: 2,
+    player2: { name: 'Player 2', points: 0 }, judgeMode: 'ai', targetPoints: 2, categoryMode: 'rotation',
     defenseEnabled: true, round: 1, prompt: placeholder, promptSelected: false,
     categoryLocked: false, usedPromptIds: [], picks: { p1: null, p2: null },
     locked: { p1: false, p2: false }, drafts: { p1: blank(), p2: blank() }, pickDeadline: null, revealStarted: false, lifelineNotes: { p1: [], p2: [] },
@@ -97,7 +99,7 @@ export function freshGame(): GameState {
 export function makeGame(config: GameConfig): GameState {
   return { ...freshGame(), gameId: globalThis.crypto?.randomUUID?.() ?? String(Date.now()),
     phase: 'prompt', player1: { name: config.player1Name, points: 0 }, player2: { name: config.player2Name, points: 0 },
-    judgeMode: config.judgeMode, targetPoints: config.targetPoints, defenseEnabled: config.defenseEnabled }
+    judgeMode: config.judgeMode, targetPoints: config.targetPoints, categoryMode: config.categoryMode === 'single' ? 'single' : 'rotation', defenseEnabled: config.defenseEnabled }
 }
 export const phases: Phase[] = ['home','setup','prompt','pick','reveal','winner']
 export function furthest(s: GameState): Phase {
@@ -125,6 +127,8 @@ export function restoreGame(raw: string | null): GameState {
       gameId: legacy && ((saved.phase !== 'setup' && saved.phase !== 'home') || saved.promptSelected || saved.round > 1) ? 'migrated-' + Date.now() : saved.gameId ?? null,
       categoryLocked: saved.categoryLocked ?? (saved.phase === 'pick' || saved.locked.p1 || saved.locked.p2),
       schemaVersion: 2,
+      // V2.3 sessions default to their original rotating-category behavior.
+      categoryMode: saved.categoryMode === 'single' ? 'single' : 'rotation',
       lifelines: { ...freshLifelines(), ...saved.lifelines },
       revealStarted: saved.revealStarted ?? (saved.locked.p1 && saved.locked.p2),
       reveal: { ...newReveal(saved.round), ...saved.reveal },
@@ -336,8 +340,12 @@ export function recordAward(s: GameState, winner: RoundWinner, token: string): G
 export function nextRound(s: GameState, token: string): GameState {
   if (roundToken(s) !== token || s.phase !== 'winner' || s.roundWinner === null || s.champion !== null) return s
   const fresh = freshGame()
-  return { ...s, phase: 'prompt', round: s.round + 1, prompt: fresh.prompt, promptSelected: false, categoryLocked: false,
+  const single = s.categoryMode === 'single'
+  // A fixed category stays locked for the entire match; skip the board after
+  // round one. Per-category lifelines only replenish when a category changes.
+  return { ...s, phase: single ? 'pick' : 'prompt', round: s.round + 1,
+    prompt: single ? s.prompt : fresh.prompt, promptSelected: single, categoryLocked: single,
     picks: fresh.picks, locked: fresh.locked, drafts: fresh.drafts, pickDeadline: null, revealStarted: false,
-    lifelineNotes: fresh.lifelineNotes, lifelines: { ...s.lifelines, timeOut: both(), crowdHype: both() },
+    lifelineNotes: fresh.lifelineNotes, lifelines: single ? s.lifelines : { ...s.lifelines, timeOut: both(), crowdHype: both() },
     doubled: fresh.doubled, reveal: newReveal(s.round + 1), roundWinner: null, champion: null }
 }

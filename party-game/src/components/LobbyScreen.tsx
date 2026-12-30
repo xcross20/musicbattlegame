@@ -29,7 +29,7 @@ export default function LobbyScreen({state,onStart,onResume}:{state:GameState;on
               <button type="button" onClick={onStart} aria-label="Start a battle" className="lobby-primary">START A BATTLE <span aria-hidden="true">↗</span></button>
               {state.gameId && <button type="button" onClick={onResume} className="lobby-resume">
                 <span className="lobby-resume-icon" aria-hidden="true">▶</span>
-                <span><strong>{state.champion ? 'View final result' : 'Resume current match'}</strong><small>{state.player1.name} vs. {state.player2.name} · Round {state.round} · {state.player1.points}–{state.player2.points}</small></span><span aria-hidden="true">→</span>
+                <span><strong>{state.champion ? 'View final result' : 'Resume current match'}</strong><small>{state.player1.name} vs. {state.player2.name} · Round {state.round} · {state.player1.points}–{state.player2.points}</small><small>Best of {state.targetPoints*2-1} · {state.categoryMode==='single'?'Single category':'Changing categories'}</small></span><span aria-hidden="true">→</span>
               </button>}
             </div>
           </div>
@@ -47,7 +47,7 @@ export default function LobbyScreen({state,onStart,onResume}:{state:GameState;on
         </section>
         {showRules && <section id="lobby-rules" className="lobby-expanded" aria-label="How to play">
           <h2>THREE STEPS. ONE CROWN.</h2>
-          <ol><li>Choose from the Battle Board. Each player gets 30 seconds to choose a secret song.</li><li>Reveal both picks individually, then give each player their defense spotlight (if enabled).</li><li>Use an AI judge, a human judge, or a crowd vote to award points. The first player to the target wins.</li></ol>
+          <ol><li>Choose one category for the whole match or a new one every round. Each player gets 30 seconds to choose a secret song.</li><li>Reveal both picks individually, then give each player their defense spotlight (if enabled).</li><li>Use an AI judge, a human judge, or a crowd vote to award points. The first player to the target wins.</li></ol>
           <p>Power-ups can help you pick, buy time, or raise the stakes. Use them wisely.</p>
         </section>}
         <footer className="lobby-footer"><span>1 V 1 · LOCAL SHOWDOWN</span><span>MADE FOR THE MUSIC HEADS.</span></footer>
