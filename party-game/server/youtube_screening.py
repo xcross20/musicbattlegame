@@ -74,6 +74,9 @@ def _region_status(restriction, region):
             values = restriction[key]
             if not isinstance(values, list) or not all(valid_region(value) for value in values):
                 return "unknown"
+    # An unknown listener region cannot establish access to country-limited uploads.
+    if region is None:
+        return "unknown" if "allowed" in restriction or restriction.get("blocked") else "eligible"
     # YouTube documents an empty allowed list as blocked everywhere, an
     # empty blocked list as allowed everywhere.
     if ("allowed" in restriction and region not in restriction["allowed"]) or region in restriction.get("blocked", []):

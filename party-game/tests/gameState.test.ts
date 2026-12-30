@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { freshGame, makeGame, choosePrompt, lockCategory, startTurn, changeDraft, consumeLifeline, lockPick, beginReveal, swapLockedPick, vetoCategory, navigate, updatePlayback, advanceReveal, beginDefense, closeDefense, recordAward, nextRound, roundToken, restoreGame, playbackPick, markPlaybackFailure, retryPlayback, replacePlaybackVersion, chooseExternalPlayback, startManualTimer, resetManualTimer, confirmExternalPlayback } from '../src/gameState.ts'
+import { freshGame, makeGame, choosePrompt, lockCategory, startTurn, changeDraft, consumeLifeline, lockPick, beginReveal, swapLockedPick, vetoCategory, navigate, updatePlayback, advanceReveal, beginDefense, closeDefense, recordAward, nextRound, roundToken, restoreGame, playbackPick, markPlaybackFailure, retryPlayback, replacePlaybackVersion, storePlaybackSources, chooseExternalPlayback, startManualTimer, resetManualTimer, confirmExternalPlayback } from '../src/gameState.ts'
 import { categoryLibrary } from '../src/lib/categoryLibrary.ts'
 import type { GameState } from '../src/gameState.ts'
 const config = { player1Name: 'A', player2Name: 'B', judgeMode: 'human' as const, targetPoints: 3, categoryMode: 'rotation' as const, defenseEnabled: true }
@@ -154,7 +154,7 @@ test('playback failure and alternate upload preserve canonical selection and rej
   assert.equal(s.reveal.playback.p1.failure?.code,150)
   assert.equal(retryPlayback(s,'p1',0),s)
   assert.equal(updatePlayback(s,'p1',0,120,0),s)
-  s=replacePlaybackVersion(s,'p1',0,{title:'An alternate upload',artist:'Artist',videoId:'altVideo001',thumbnail:'',embeddability:'eligible'})
+  s=replacePlaybackVersion(s,'p1',0,{title:'Original song (alternate upload)',artist:'Artist',videoId:'altVideo001',thumbnail:'',embeddability:'eligible'})
   assert.deepEqual(s.picks.p1,canonical)
   assert.equal(playbackPick(s,'p1')?.videoId,'altVideo001')
   assert.equal(playbackPick(s,'p1')?.title,'Original song')
@@ -303,4 +303,26 @@ test('saved verdict migration preserves issued scores and rejects invalid new sc
   assert.equal(damaged.roundWinner,s.roundWinner)
   assert.equal(damaged.player1.points,s.player1.points)
   assert.deepEqual(damaged.picks,s.picks)
+})
+
+test('automatic fallback retains elapsed verified time and canonical selection; only current eligible pool',()=>{
+  let s=picks()
+  const song={title:'Synthetic song',artist:'Synthetic artist',videoId:'blockVideo1',thumbnail:''}
+  s={...s,picks:{...s.picks,p1:song}}
+  const c={...song,videoId:'altVideo001',embeddability:'eligible' as const,matchQuality:'close' as const,durationSeconds:100}
+  s=storePlaybackSources(s,'p1',song,[c],false,Date.now()-6*60*1000)
+  s=updatePlayback(s,'p1',20,100,0)
+  s=markPlaybackFailure(s,'p1',0,'restricted',150)
+  assert.equal(replacePlaybackVersion(s,'p1',0,{...c,videoId:'otherVideo1'},true),s)
+  assert.equal(replacePlaybackVersion(s,'p1',0,c,true),s) // stale metadata cannot switch
+  s=storePlaybackSources(s,'p1',song,[c])
+  s=replacePlaybackVersion(s,'p1',0,c,true)
+  assert.equal(s.reveal.playback.p1.remaining,20)
+  assert.equal(s.reveal.playback.p1.position,80)
+  assert.equal(s.reveal.playback.p1.startPosition,70)
+  assert.equal(s.reveal.playback.p1.autoSwitches,1)
+  assert.deepEqual(s.picks.p1,song)
+  assert.equal(s.player1.points,0)
+  assert.equal(markPlaybackFailure(s,'p1',0,'restricted',150),s)
+  assert.equal(replacePlaybackVersion(s,'p1',1,{...c,videoId:'otherVideo1'},true),s)
 })

@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
 import Countdown from './Countdown'
 import PreviewPlayer from './PreviewPlayer'
+import { useSmartPlaybackEngine } from './SmartPlaybackEngine'
+import { rememberSuccessfulUpload, nextEligibleSource } from '../lib/smartPlayback'
 import PlaybackRecovery from './PlaybackRecovery'
 import AiJudgePanel from './AiJudgePanel'
 import GameNav from './GameNav'
@@ -38,6 +40,8 @@ export default function RevealScreen({
   const progress = state.reveal.playback[solo]
   const soloPick = state.picks[solo]
   const currentVideo=playbackPick(state,solo)
+  const recovering = useSmartPlaybackEngine(state,setState)
+  const rememberedAttempt=useRef('')
   const song1 = playbackPick(state,'p1')
   const song2 = playbackPick(state,'p2')
   const judging = state.judgeMode === 'ai' && !verdict && !judgeError
@@ -82,8 +86,8 @@ export default function RevealScreen({
             <h3 className="text-2xl sm:text-4xl font-black mt-4 break-words">{soloPick?.title || 'No pick'}</h3>
             <p className="text-white/60 mb-5">{soloPick?.artist}</p>
             {currentVideo?.videoId && !progress.failure && progress.mode==='embed' ? <>
-              <PreviewPlayer key={`${solo}-${progress.attempt}-${currentVideo.videoId}`} videoId={currentVideo.videoId} seconds={progress.remaining} position={progress.position}
-                onProgress={(remaining,position)=>setState(s=>updatePlayback(s,solo,remaining,position,progress.attempt))}
+              <PreviewPlayer key={`${solo}-${progress.attempt}-${currentVideo.videoId}`} videoId={currentVideo.videoId} smoothRecovery recoverEarlyEnd={!!soloPick&&!!nextEligibleSource(soloPick,progress.sources,progress.failedVideoIds,currentVideo.videoId,progress.remaining)} seconds={progress.remaining} position={progress.position}
+                onProgress={(remaining,position)=>{const cacheKey=solo+':'+progress.attempt+':'+currentVideo.videoId;if(remaining<progress.remaining&&rememberedAttempt.current!==cacheKey){rememberedAttempt.current=cacheKey;rememberSuccessfulUpload(currentVideo.videoId)};setState(s=>updatePlayback(s,solo,remaining,position,progress.attempt))}}
                 onFailure={(reason,code)=>{
                   if(['restricted','not-found','invalid'].includes(reason))rememberRejectedUpload(currentVideo.videoId)
                   setState(s=>markPlaybackFailure(s,solo,progress.attempt,reason,code))
@@ -95,10 +99,16 @@ export default function RevealScreen({
               <div role="progressbar" aria-label="Preview playback" aria-valuemin={0} aria-valuemax={30} aria-valuenow={Math.floor(30-progress.remaining)} className="h-2 bg-white/10 rounded mt-3">
                 <div className="h-full bg-lime-300 rounded transition-all" style={{width:(30-progress.remaining)/30*100+'%'}}/>
               </div>
-              <p className="text-xs text-white/50 mt-2">Preview starts at 1:30 when the track is long enough. The clock counts actual playback, not buffering.</p>
+              <p className="text-xs text-white/50 mt-2">Preview starts at 1:30 when the track is long enough. The clock counts player-reported media progression, not buffering.</p>
               <button onClick={()=>setState(s=>chooseExternalPlayback(s,solo,progress.attempt))} className="mt-3 text-sm text-amber-200 underline">Play externally instead</button>
               {progress.remaining <= 0.01 && <button onClick={()=>advance()} className="mt-5 bg-lime-300 text-black font-black px-6 py-3 rounded-lg">Continue →</button>}
-            </>:<PlaybackRecovery key={`${solo}-${progress.attempt}-${progress.mode}`} original={soloPick} current={currentVideo} progress={progress}
+            </>:recovering?<section aria-live="polite" className="rounded-xl border border-white/15 p-8">
+              <div className="text-4xl font-black tabular-nums">{Math.ceil(progress.remaining)}s</div>
+              <p className="mt-4 text-lime-200 font-bold">Finding the best playback source…</p>
+              <p className="mt-2 text-sm text-white/60">Your timer is paused. Your locked song and progress are preserved.</p>
+              <button className="mt-4 underline text-amber-200" onClick={()=>setState(s=>chooseExternalPlayback(s,solo,progress.attempt))}>Play externally instead</button>
+              <button className="block mx-auto mt-3 text-sm underline" onClick={()=>advance(true)}>Continue without preview</button>
+              </section>:<PlaybackRecovery key={`${solo}-${progress.attempt}-${progress.mode}`} original={soloPick} current={currentVideo} progress={progress}
               onRetry={()=>setState(s=>retryPlayback(s,solo,progress.attempt))}
               onAlternate={candidate=>setState(s=>replacePlaybackVersion(s,solo,progress.attempt,candidate))}
               onExternal={()=>setState(s=>chooseExternalPlayback(s,solo,progress.attempt))}
@@ -248,6 +258,7 @@ function SongCard({
   const accent = ACCENTS[playerKey]
   const [embedKey, setEmbedKey] = useState(0)
   const [playing, setPlaying] = useState(false)
+  useEffect(()=>{const stop=(e:Event)=>{if((e as CustomEvent).detail!==playerKey)setPlaying(false)};window.addEventListener('song-battle-replay',stop);return()=>window.removeEventListener('song-battle-replay',stop)},[playerKey])
 
   return (
     <motion.div
@@ -299,6 +310,7 @@ function SongCard({
               {visible && pick?.videoId && allowPlayback && allowEmbed && (
                 <button
                   onClick={() => {
+                    window.dispatchEvent(new CustomEvent('song-battle-replay',{detail:playerKey}))
                     setEmbedKey(k => k + 1)
                     setPlaying(true)
                   }}

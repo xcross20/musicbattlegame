@@ -57,3 +57,22 @@ def rank_candidates(query, candidates):
             seen.add(row["videoId"])
             unique.append({**row, "matchQuality": match_quality(query, row)})
     return sorted(unique, key=key)
+
+
+def recording_identity(text):
+    """Normalize punctuation, accents and ampersands without losing word order."""
+    folded = unicodedata.normalize("NFKD", text.casefold())
+    folded = "".join(c for c in folded if not unicodedata.combining(c))
+    folded = folded.replace("&", " and ").replace("’", "").replace("'", "")
+    return tuple(re.findall(r"[^\W_]+", folded))
+
+
+def same_recording_candidate(title, artist, row):
+    # Search-word containment is deliberately insufficient for automatic alternatives.
+    # Only exact catalog title and credited artist are accepted, never uploader
+    # strings, covers or newly introduced variant modifiers. Metadata can still
+    # misidentify an upload, and does not establish actual playback.
+    wanted_title, wanted_artist = recording_identity(title), recording_identity(artist)
+    return bool(wanted_title and wanted_artist and
+                wanted_title == recording_identity(row.get("title", "")) and
+                wanted_artist == recording_identity(row.get("artist", "")))

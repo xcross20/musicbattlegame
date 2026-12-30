@@ -5,6 +5,10 @@ import PromptScreen from './components/PromptScreen'
 import PickScreen from './components/PickScreen'
 import RevealScreen from './components/RevealScreen'
 import WinnerScreen from './components/WinnerScreen'
+import { usePlaybackPreparation, shouldRefreshPreparation } from './components/SmartPlaybackEngine'
+import { storePlaybackSources } from './gameState'
+import type { SongPick } from './types'
+import type { SongResult } from './lib/api'
 import { judgeWithAi, pickLabel } from './lib/api'
 import { playEffect, unlockEffects } from './lib/sound'
 import { activePlayer, canVisit, choosePrompt, closeDefense, freshGame, furthest, lockCategory, lockPick, makeGame, navigate, nextRound, recordAward, restoreGame, roundToken, vetoCategory, STORAGE_KEY } from './gameState'
@@ -96,6 +100,11 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [state.gameId, state.round, state.reveal.stage, state.reveal.defender, state.reveal.defendDeadline, commit])
 
+  const preparationRound=roundToken(state)
+  const prepareP1=useCallback((pick:SongPick,sources:SongResult[],retry:boolean)=>commit(s=>roundToken(s)===preparationRound?storePlaybackSources(s,'p1',pick,sources,retry):s,'none'),[preparationRound,commit])
+  const prepareP2=useCallback((pick:SongPick,sources:SongResult[],retry:boolean)=>commit(s=>roundToken(s)===preparationRound?storePlaybackSources(s,'p2',pick,sources,retry):s,'none'),[preparationRound,commit])
+  usePlaybackPreparation(state.picks.p1,state.locked.p1&&state.roundWinner===null,state.reveal.playback.p1.preparedAt,preparationRound,shouldRefreshPreparation(state,'p1'),prepareP1)
+  usePlaybackPreparation(state.picks.p2,state.locked.p2&&state.roundWinner===null,state.reveal.playback.p2.preparedAt,preparationRound,shouldRefreshPreparation(state,'p2'),prepareP2)
   // AI prefetch is owned by the round, not a mounted reveal screen.
   useEffect(() => {
     const token = roundToken(state)
@@ -121,7 +130,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0d0f19] text-white">
       <div className="relative z-30 flex items-center justify-between px-4 py-2 bg-[#0b101c] border-b border-white/10 text-[10px] tracking-widest uppercase">
-        <button className="brand-wordmark" type="button" aria-label="Song Battle home" onClick={() => onJump('home')}><span aria-hidden="true">♫</span> SONG BATTLE <small>V2.6</small></button>
+        <button className="brand-wordmark" type="button" aria-label="Song Battle home" onClick={() => onJump('home')}><span aria-hidden="true">♫</span> SONG BATTLE <small>V2.7</small></button>
         <button type="button" aria-pressed={effects} onClick={toggleEffects} className="text-lime-200 px-2 py-1 rounded border border-white/20">Effects {effects ? 'on' : 'off'}</button>
       </div>
       {storageFailed && <div role="alert" className="text-center text-xs bg-amber-900 text-white p-2">Session storage is unavailable. Keep this tab open to retain your match.</div>}

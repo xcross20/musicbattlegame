@@ -12,6 +12,8 @@ type Player = {
   getCurrentTime(): number
   getDuration?(): number
   getPlaybackRate?(): number
+  isMuted?(): boolean
+  getVolume?(): number
 }
 type YTApi = { Player: new (node: HTMLElement, options: object) => Player }
 type YouTubeWindow = Window & { YT?: YTApi; onYouTubeIframeAPIReady?: () => void }
@@ -72,9 +74,11 @@ type Props = {
   onFailure?: (reason: PreviewFailureReason, code?: number) => void
   /** Explicit opt-out for unavailable, too-short or persistently stalled videos. */
   onSkip?: () => void
+  recoverEarlyEnd?: boolean
+  smoothRecovery?: boolean
 }
 type PlaybackStatus = 'loading' | 'ready' | 'playing' | 'paused' | 'buffering' |
-  'blocked' | 'failed' | 'ended' | 'short' | 'seeking'
+  'blocked' | 'muted' | 'failed' | 'ended' | 'short' | 'seeking'
 
 const statusText: Record<PlaybackStatus, string> = {
   loading: 'Loading preview…',
@@ -83,17 +87,18 @@ const statusText: Record<PlaybackStatus, string> = {
   paused: 'Paused. The timer is stopped.',
   buffering: 'Buffering. The timer is stopped.',
   seeking: 'Waiting for the requested preview start position. The timer is stopped.',
+  muted: 'Unmute to continue the listening timer.',
   blocked: 'Autoplay is blocked. Tap Play / resume to begin.',
   failed: 'Playback could not continue.',
   ended: 'The video ended before the full preview was heard.',
   short: 'This saved preview position is beyond the end of the video. Replay from the beginning or continue without the full preview.',
 }
 
-export default function PreviewPlayer({ videoId, seconds, position, onProgress, onDone, onFailure, onSkip }: Props) {
+export default function PreviewPlayer({ videoId, seconds, position, onProgress, onDone, onFailure, onSkip, recoverEarlyEnd, smoothRecovery }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const player = useRef<Player | null>(null)
-  const callbacks = useRef({ onProgress, onDone, onFailure })
-  callbacks.current = { onProgress, onDone, onFailure }
+  const callbacks = useRef({ onProgress, onDone, onFailure, recoverEarlyEnd })
+  callbacks.current = { onProgress, onDone, onFailure, recoverEarlyEnd }
   const resume = useRef({ seconds, position })
   resume.current = { seconds, position }
   const [status, setStatus] = useState<PlaybackStatus>('loading')
@@ -135,6 +140,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
     }
     const halt = (next: 'ended' | 'short') => {
       if (disposed || finished || halted) return
+      if(callbacks.current.recoverEarlyEnd){failAttempt({reason:'stalled'});return}
       halted = true
       baseline = null
       if (interval !== undefined) window.clearInterval(interval)
@@ -216,6 +222,9 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
     }
 
     const record = (current: PlaybackSample) => {
+      // Player-reported muted/zero-volume time must not earn credit.
+      // Volume may be unavailable; this measures media progression, not audibility.
+      if(instance?.isMuted?.()===true||instance?.getVolume?.()===0){baseline=null;lastMovement=current.wallTime;return}
       const credited = creditPlaybackSeconds(baseline, current, instance?.getPlaybackRate?.() ?? 1)
       const firstSample = baseline === null
       baseline = current
@@ -285,7 +294,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
                 try {
                   const current = sample()
                   if (current) record(current)
-                  report(current ? 'playing' : 'seeking')
+                  report(current ? (instance?.isMuted?.()===true||instance?.getVolume?.()===0?'muted':'playing') : 'seeking')
                 } catch { report('seeking') }
               } else if (e.data === 0) {
                 // Capture the final media interval instead of losing the fraction
@@ -353,7 +362,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
           return
         }
         record(current)
-        if (!finished) report('playing')
+        if (!finished) report(instance?.isMuted?.()===true||instance?.getVolume?.()===0?'muted':'playing')
         if (wallTime - lastMovement > 18000) stalled()
       } catch {
         if (performance.now() - lastMovement > 18000) stalled()
@@ -389,7 +398,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
   return (
     <>
       <div ref={host} className="w-full max-w-xl mx-auto aspect-video rounded-xl overflow-hidden bg-black" />
-      <p className="text-sm text-white/80 mt-2" role="status" aria-live="polite">{failure && status === 'failed' ? describePreviewFailure(failure.reason, failure.code) : statusText[status]}</p>
+      <p className="text-sm text-white/80 mt-2" role="status" aria-live="polite">{failure && status === 'failed' ? (smoothRecovery?'Playback interrupted.':describePreviewFailure(failure.reason, failure.code)) : statusText[status]}</p>
       <div className="flex flex-wrap gap-2 justify-center mt-3">
         {!failed && (
           <button type="button" className="glass-btn rounded-lg border border-white/20 px-4 py-2 text-sm"

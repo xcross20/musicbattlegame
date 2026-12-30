@@ -1,5 +1,7 @@
 import { categoryLibrary, isUsedPrompt } from './lib/categoryLibrary'
-import { PREVIEW_START_SECONDS } from './lib/playback'
+import { PREVIEW_START_SECONDS, previewStartForDuration } from './lib/playback'
+import { sameManualSelection, sameRecording, safeSources, preparedRecently } from './lib/smartPlayback'
+import type { SongResult } from './lib/api'
 import { isAiVerdict, matchesJudgeProfile } from './judgeTypes'
 import type { AiVerdict, JudgeMode, CategoryMode, LifelineFlags, Phase, PlayerKey, PlayerState, Prompt, RoundWinner, SongPick, PlaybackFailure, PlaybackFailureReason } from './types'
 import { DEFEND_SECONDS, PICK_SECONDS, TIME_OUT_BONUS } from './types'
@@ -21,6 +23,10 @@ export interface SoloProgress {
   mode: 'embed' | 'external'
   manualDeadline: number | null
   manualConfirmed: boolean
+  sources?: SongResult[]
+  preparedAt?: number
+  preparationRetries?: number
+  autoSwitches?: number
 }
 export interface RevealProgress {
   stage: 'reveal' | 'matchup' | 'defend' | 'judge'
@@ -185,6 +191,7 @@ export function lockPick(s: GameState, key: PlayerKey): GameState {
   const draft = s.drafts[key]
   const pick: SongPick = draft.selected ?? { title: draft.query.trim() || '(no pick)', artist: '', videoId: '', thumbnail: '' }
   return { ...s,
+    reveal: {...s.reveal, playback:{...s.reveal.playback,[key]:solo()}},
     picks: { ...s.picks, [key]: pick }, locked: { ...s.locked, [key]: true }, pickDeadline: null }
 }
 export function beginReveal(s: GameState): GameState {
@@ -219,7 +226,7 @@ export function swapLockedPick(s: GameState, key: PlayerKey): GameState {
   if (s.phase !== 'pick' || s.revealStarted || !s.locked.p1 || !s.locked.p2 || !s.lifelines.songSwap[key]) return s
   const revised = useFlag(s,key,'songSwap','Song Swap: select a replacement in a fresh 30-second turn.')
   return { ...revised, picks: { ...s.picks, [key]: null }, locked: { ...s.locked, [key]: false },
-    drafts: { ...s.drafts, [key]: blank() }, pickDeadline: null }
+    drafts: { ...s.drafts, [key]: blank() }, reveal:{...s.reveal,playback:{...s.reveal.playback,[key]:solo()}}, pickDeadline: null }
 }
 export function vetoCategory(s: GameState, key: PlayerKey, random = Math.random()): GameState {
   if (s.phase !== 'prompt' || s.categoryLocked || !s.promptSelected || !s.lifelines.categoryVeto[key]) return s
@@ -269,18 +276,31 @@ export function retryPlayback(s: GameState,key:PlayerKey, attempt:number):GameSt
   if(!previous.failure||!canRetryPlayback(previous.failure)||previous.mode!=='embed')return s
   return editPlayback(s,key,{...previous,failure:null,attempt:previous.attempt+1})
 }
-export function replacePlaybackVersion(s:GameState,key:PlayerKey,attempt:number,candidate:SongPick):GameState{
+export function storePlaybackSources(s:GameState,key:PlayerKey,pick:SongPick,sources:SongResult[],retry=false,now=Date.now()):GameState{
+  if(!s.locked[key]||s.picks[key]!==pick||s.roundWinner!==null)return s
+  return editPlayback(s,key,{...s.reveal.playback[key],sources:safeSources(pick,sources),preparedAt:now,preparationRetries:(s.reveal.playback[key].preparationRetries??0)+(retry?1:0)})
+}
+export function replacePlaybackVersion(s:GameState,key:PlayerKey,attempt:number,candidate:SongPick,automatic=false):GameState{
   if(!activePreview(s,key,attempt)||!videoPattern.test(candidate.videoId))return s
   const previous=s.reveal.playback[key]
   const lockedPick=s.picks[key]
   if(!lockedPick||!lockedPick.title.trim()||['(no pick)','no pick'].includes(lockedPick.title.trim().toLowerCase()))return s
+  if(!sameManualSelection(lockedPick,candidate))return s
+  if(automatic&&(!sameRecording(lockedPick,candidate)||previous.mode!=='embed'||(previous.autoSwitches??0)>=5||
+    !preparedRecently(previous.preparedAt)||(!previous.failure&&!!playbackPick(s,key)?.videoId)||
+    !!previous.failure&&['network','client-identity'].includes(previous.failure.reason)||
+    !safeSources(lockedPick,previous.sources).some(c=>c.videoId===candidate.videoId)))return s
   const existing=playbackPick(s,key)?.videoId
   if(candidate.videoId===existing||previous.failedVideoIds.includes(candidate.videoId)) return s
   // An explicitly chosen alternate upload is playback-only. Never mutate the
   // locked song, its year, player identity, or the AI judgment already requested.
-  return editPlayback(s,key,{...solo(),videoId:candidate.videoId,thumbnail:candidate.thumbnail,
-    embeddability:candidate.embeddability,durationSeconds:candidate.durationSeconds,
-    failedVideoIds:previous.failedVideoIds,attempt:previous.attempt+1})
+  const elapsed=30-previous.remaining
+  const initial=previewStartForDuration(candidate.durationSeconds)
+  const position=Math.max(0,Math.min(initial+elapsed,(candidate.durationSeconds??Infinity)-previous.remaining))
+  return editPlayback(s,key,{...previous,videoId:candidate.videoId,thumbnail:candidate.thumbnail,
+    embeddability:candidate.embeddability,durationSeconds:candidate.durationSeconds,position,startPosition:initial,
+    failure:null,mode:'embed',manualDeadline:null,manualConfirmed:false,
+    autoSwitches:(previous.autoSwitches??0)+(automatic?1:0),attempt:previous.attempt+1})
 }
 export function chooseExternalPlayback(s:GameState,key:PlayerKey,attempt:number):GameState{
   if(!activePreview(s,key,attempt))return s
