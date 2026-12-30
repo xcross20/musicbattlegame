@@ -229,7 +229,11 @@ test('individual defense clocks auto-advance and stay independent during refresh
   await page.clock.runFor(18050)
   await expect(page.getByRole('region',{name:'Tiffy defense'})).toBeVisible()
   const second = (await session(page)).reveal.defendDeadline
-  expect(second - await page.evaluate(()=>Date.now())).toBeGreaterThan(29000)
+  // The transition grants a full independent 30s; time spent awaiting
+  // the rendered region is not part of that assertion (CI can be slower).
+  expect(second - first).toBeGreaterThanOrEqual(30000)
+  expect(second - first).toBeLessThan(32000)
+  expect(second - await page.evaluate(()=>Date.now())).toBeGreaterThan(25000)
   await page.clock.runFor(30050)
   await expect(page.getByText("Judge's Decision")).toBeVisible()
   expect((await session(page)).reveal.defended).toEqual({p1:true,p2:true})
