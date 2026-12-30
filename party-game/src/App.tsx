@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useRef } from 'react'
+import { useCallback, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import SceneBackground from './components/SceneBackground'
 import PromptScreen from './components/PromptScreen'
 import PickScreen from './components/PickScreen'
@@ -13,7 +13,11 @@ export type { GameState } from './gameState'
 
 const phaseHash = (phase: Phase) => '#/' + phase
 function readStored() {
-  try { return restoreGame(sessionStorage.getItem(STORAGE_KEY)) } catch { return freshGame() }
+  try {
+    const saved = restoreGame(sessionStorage.getItem(STORAGE_KEY))
+    const requested = location.hash.slice(2)
+    return canVisit(saved, requested) ? navigate(saved, requested) : saved
+  } catch { return freshGame() }
 }
 
 export default function App() {
@@ -56,9 +60,11 @@ export default function App() {
     }
   }, [])
 
-  useEffect(() => {
-    // On reload the saved state is authoritative. Back/forward changes only the
+  useLayoutEffect(() => {
+    // On reload the saved round is authoritative. Back/forward changes only the
     // view of the current round, never the game or its awarded points.
+    const requested = location.hash.slice(2)
+    if (canVisit(live.current, requested)) commit(s => navigate(s, requested), 'replace')
     history.replaceState({ songBattle: roundToken(live.current), phase: live.current.phase }, '', phaseHash(live.current.phase))
     const pop = () => {
       const target = location.hash.slice(2)
