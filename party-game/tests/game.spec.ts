@@ -131,6 +131,7 @@ test('two synthetic 30-second reveals resume actual listening and compare only a
       constructor(_node: HTMLElement, opts: any) {
         this.offset = opts.playerVars.start || 0
         this.events = opts.events
+        ;(window as any).__syntheticPause = () => this.pauseVideo()
         setTimeout(() => { if (!this.disposed) { this.events.onReady?.(); this.events.onAutoplayBlocked?.() } }, 0)
       }
       getPlayerState() { return this.mode }
@@ -159,6 +160,8 @@ test('two synthetic 30-second reveals resume actual listening and compare only a
   await expect(page.getByRole('status')).toContainText('Autoplay is blocked')
   await page.getByRole('button',{name:'Play / resume'}).click()
   await page.clock.runFor(11000)
+  await page.evaluate(() => (window as any).__syntheticPause())
+  await expect(page.getByRole('status')).toContainText('Paused')
   const before = (await session(page)).reveal.playback.p1.remaining
   expect(before).toBeLessThan(20)
   expect(before).toBeGreaterThan(18)
