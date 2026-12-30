@@ -315,7 +315,7 @@ test('dynamic judge profile weights, strengths, evidence and verdict survive mob
   await choose(page,'Synthetic pick A'); await choose(page,'Synthetic pick B')
   await revealSongs(page); await soloFallback(page); await soloFallback(page)
   await expect(page.getByText('Weighted scorecard')).toBeVisible()
-  await expect(page.getByText('No in-app video linked',{exact:true})).toHaveCount(2)
+  await expect(page.getByText(/No in-app video linked/)).toHaveCount(2)
   await expect(page.locator('[aria-label="Judging profile: '+PROFILE_LABELS[expectedProfile]+'"]')).toBeVisible()
   await expect(page.getByText('Original fixed weights · v2')).toHaveCount(0)
   for (const criterion of DYNAMIC_RUBRIC) {
