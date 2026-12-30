@@ -67,13 +67,13 @@ export default function PickScreen({
   onLocked: (picks: Record<PlayerKey, SongPick | null>) => void
   onJump: (phase: Phase) => void
 }) {
-  const [turn, setTurn] = useState<PlayerKey>('p1')
+  const [turn, setTurn] = useState<PlayerKey>(state.locked.p1?'p2':'p1')
   const [stage, setStage] = useState<'handoff' | 'picking'>('handoff')
   const [panels, setPanels] = useState<Record<PlayerKey, PanelState>>({
-    p1: blankPanel(),
-    p2: blankPanel(),
+    p1: {...blankPanel(),query:state.picks.p1?.title||'',selected:state.picks.p1},
+    p2: {...blankPanel(),query:state.picks.p2?.title||'',selected:state.picks.p2},
   })
-  const [locked, setLocked] = useState<Record<PlayerKey, boolean>>({ p1: false, p2: false })
+  const [locked, setLocked] = useState<Record<PlayerKey, boolean>>(state.locked)
   const [deadline, setDeadline] = useState(() => Date.now() + PICK_SECONDS * 1000)
 
   const panelsRef = useRef(panels)
@@ -158,6 +158,7 @@ export default function PickScreen({
 
   const finishTurn = (key: PlayerKey) => {
     setLocked(l => ({ ...l, [key]: true }))
+    setState(s=>({...s,picks:{...s.picks,[key]:toPick(panelsRef.current[key])},locked:{...s.locked,[key]:true}}))
     setPanels(p => ({ ...p, [key]: { ...p[key], showSuggestions: false } }))
     if (key === 'p1') {
       setTurn('p2')
@@ -171,6 +172,7 @@ export default function PickScreen({
   }
 
   const startTurn = () => {
+    if(state.locked.p1&&state.locked.p2){onLocked(state.picks);return}
     setStage('picking')
     setDeadline(Date.now() + PICK_SECONDS * 1000)
   }
