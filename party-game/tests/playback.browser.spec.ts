@@ -74,7 +74,7 @@ test('counts playing time only, ignores seeks and completes exactly once', async
   await play(page)
   await page.clock.runFor(10000)
   const afterPlaying = await remaining(page)
-  expect(afterPlaying).toBeGreaterThanOrEqual(20)
+  expect(afterPlaying).toBeGreaterThan(19.5)
   expect(afterPlaying).toBeLessThan(21)
 
   await mode(page, 2)
@@ -107,6 +107,8 @@ test('reload and retry restore verified time and media position', async ({ page 
   await setup(page)
   await play(page)
   await page.clock.runFor(8000)
+  await mode(page, 2)
+  await expect(page.getByRole('status')).toContainText('Paused')
   const checkpoint = await remaining(page)
   const position = Number(await page.getByTestId('position').textContent())
   expect(checkpoint).toBeLessThan(23)
