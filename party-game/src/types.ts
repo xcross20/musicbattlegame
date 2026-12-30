@@ -32,14 +32,13 @@ export interface LifelineFlags {
   timeOut: Record<PlayerKey, boolean>
   songSwap: Record<PlayerKey, boolean>
   doubleDown: Record<PlayerKey, boolean>
+  phoneFriend: Record<PlayerKey, boolean>
+  categoryVeto: Record<PlayerKey, boolean>
+  crowdHype: Record<PlayerKey, boolean>
+  judgesClue: Record<PlayerKey, boolean>
 }
 
-export interface AiVerdict {
-  song1Score: number
-  song2Score: number
-  winner: 'song1' | 'song2' | 'tie'
-  reason: string
-}
+export type { AiVerdict } from './judgeTypes'
 
 export const PICK_SECONDS = 30
 export const DEFEND_SECONDS = 30

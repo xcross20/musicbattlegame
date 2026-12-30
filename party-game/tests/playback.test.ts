@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { creditPlaybackSeconds } from '../src/lib/playback.ts'
+import { creditPlaybackSeconds, previewStartForDuration } from '../src/lib/playback.ts'
 
 test('does not credit loading, pause/buffer boundaries or stalled media', () => {
   const start = { position: 4, wallTime: 1000 }
@@ -36,4 +36,14 @@ test('at least 30 seconds of elapsed observed playback are required', () => {
   }
   assert.ok(total <= 30 + 1e-10)
   assert.ok(total > 29.999)
+})
+
+test('fresh preview starts at 1:30 or the final 30 seconds for a shorter track', () => {
+  assert.equal(previewStartForDuration(), 90)
+  assert.equal(previewStartForDuration(0), 90)
+  assert.equal(previewStartForDuration(180), 90)
+  assert.equal(previewStartForDuration(120), 90)
+  assert.equal(previewStartForDuration(105), 75)
+  assert.equal(previewStartForDuration(73), 43)
+  assert.equal(previewStartForDuration(22), 0)
 })

@@ -5,7 +5,8 @@ import Countdown from './Countdown'
 import GameNav from './GameNav'
 import { searchSongs, type SongResult } from '../lib/api'
 import type { GameState } from '../App'
-import { activePlayer, changeDraft, consumeLifeline, lockPick, startTurn as beginTurn } from '../gameState'
+import LifelineCard, { POWER_UPS, type PowerUp } from './LifelineCard'
+import { activePlayer, beginReveal, changeDraft, consumeLifeline, lockPick, startTurn as beginTurn, swapLockedPick } from '../gameState'
 import type { Phase, PlayerKey } from '../types'
 
 
@@ -101,22 +102,27 @@ export default function PickScreen({
   }
   const startTurn = () => setState(s => beginTurn(s, turn))
   const handleTimeUp = () => finishTurn(turn)
-  const handleTimeOut = () => setState(s => consumeLifeline(s, turn, 'timeOut'))
-  const handleSongSwap = () => {
+  const activate = (kind: Exclude<PowerUp, 'categoryVeto' | 'songSwap'>) =>
+    setState(s => consumeLifeline(s, turn, kind))
+  const activateSwap = (key: PlayerKey) => {
     cancelSearch()
     setSuggestions([])
     setShowSuggestions(false)
     setSearching(false)
-    setState(s => consumeLifeline(s, turn, 'songSwap'))
+    setState(s => swapLockedPick(s, key))
   }
-  const handleDoubleDown = () => setState(s => consumeLifeline(s, turn, 'doubleDown'))
   const playerName = turn === 'p1' ? state.player1.name : state.player2.name
+  const other = turn === 'p1' ? 'p2' : 'p1'
   const otherName = turn === 'p1' ? state.player2.name : state.player1.name
   const accent = ACCENTS[turn]
   const panel = { ...draft, suggestions, showSuggestions, searching }
   const hasPick = !!(panel.selected || panel.query.trim())
   const pickTitle = panel.selected ? panel.selected.title : panel.query.trim() || 'Nothing picked yet'
   const pickArtist = panel.selected?.artist || ''
+  const pickPowerUps: Exclude<PowerUp, 'categoryVeto'>[] = ['timeOut', 'songSwap', 'doubleDown', 'phoneFriend', 'crowdHype', 'judgesClue']
+  const notes = state.lifelineNotes[turn]
+  const availableCount = pickPowerUps.filter(kind => kind !== 'songSwap' && state.lifelines[kind][turn]).length
+  const heldCount = (Object.keys(POWER_UPS) as PowerUp[]).filter(kind => state.lifelines[kind][turn]).length
 
   return (
     <div className="relative min-h-screen flex flex-col">
@@ -141,7 +147,24 @@ export default function PickScreen({
             <div className="font-display text-lg font-bold text-white">{state.prompt.text}</div>
           </div>
 
-          {bothLocked && <div className="glass-card-elevated p-8 text-center"><h2 className="font-display text-2xl font-bold mb-3">Both picks are locked</h2><p className="text-white/60 mb-5">Your picks are preserved. Continue your round.</p><button onClick={() => onJump(state.roundWinner !== null ? 'winner' : 'reveal')} className="glass-btn w-full py-4 bg-lime-300 text-black font-bold">Resume round →</button></div>}
+          {bothLocked && <div className="glass-card-elevated p-6 sm:p-8 text-center">
+            <span className="text-[11px] font-bold tracking-[0.2em] uppercase text-lime-200">ROUND {state.round} · DOUBLE LOCK</span>
+            <h2 className="font-display text-2xl font-bold mt-2 mb-3">Both picks are locked</h2>
+            {state.revealStarted ? <>
+              <p className="text-white/60 mb-5">Your picks are preserved. Continue your round.</p>
+              <button onClick={() => onJump(state.roundWinner !== null ? 'winner' : 'reveal')} className="glass-btn w-full py-4 bg-lime-300 text-black font-bold">Resume round →</button>
+            </> : <>
+              <p className="text-white/75 mb-5">Songs are still hidden. This is the last chance for either player to use a Song Swap.</p>
+              <section className="lifeline-panel text-left mb-5" aria-label="Pre-reveal Song Swap">
+                <div className="lifeline-heading"><h2>Last chance power-up</h2><span className="lifeline-count">{Number(state.lifelines.songSwap.p1) + Number(state.lifelines.songSwap.p2)} / 2 available</span></div>
+                <p className="text-xs text-white/65 mb-3">A swap returns the phone to that player for a fresh 30 seconds. Their opponent's locked song stays hidden.</p>
+                <div className="lifeline-grid">
+                  {(['p1','p2'] as const).map(key => <LifelineCard key={key} kind="songSwap" playerName={key === 'p1' ? state.player1.name : state.player2.name} remaining={state.lifelines.songSwap[key]} enabled={true} onActivate={() => activateSwap(key)} />)}
+                </div>
+              </section>
+              <button onClick={() => setState(beginReveal)} className="glass-btn w-full py-4 bg-lime-300 text-black font-bold">Reveal songs →</button>
+            </>}
+          </div>}
           {!bothLocked && stage === 'handoff' && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
@@ -158,9 +181,9 @@ export default function PickScreen({
               </div>
               <h2 className={`font-display text-3xl font-bold mb-3 ${accent.text}`}>{playerName}</h2>
               <p className="text-sm text-white/50 mb-2">
-                {turn === 'p1'
-                  ? `${otherName} looks away. You get 30 seconds.`
-                  : `${otherName} is locked in. Do not peek. You get 30 seconds.`}
+                {state.locked[other]
+                  ? `${otherName} is locked in. Do not peek. You get 30 seconds.`
+                  : `${otherName} looks away. You get 30 seconds.`}
               </p>
               <p className="text-xs text-white/30 mb-6">Picks stay hidden until both players are done.</p>
               <button
@@ -194,14 +217,22 @@ export default function PickScreen({
                     </div>
                   </div>
                 </div>
-                <Countdown deadline={deadline} onEnd={handleTimeUp} label="Your 30s" />
+                <Countdown deadline={deadline} onEnd={handleTimeUp} label="Your timer" />
               </div>
+
+              <a href="#lifeline-powerups" onClick={e => { e.preventDefault(); document.getElementById('lifeline-powerups')?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }} className="flex items-center justify-between gap-2 border border-lime-300/30 bg-lime-300/10 text-lime-200 rounded-xl px-3 py-2 text-xs font-bold" aria-label="Browse lifeline power-ups">
+                <span>⚡ POWER-UPS</span><span>{availableCount} ready now · {heldCount} held →</span>
+              </a>
 
               {state.doubled[turn] && (
                 <div className="rounded-lg px-2 py-1.5 bg-amber-500/10 border border-amber-400/25 text-[10px] font-semibold text-amber-300 text-center">
                   DOUBLE DOWN · 2 points if you win
                 </div>
               )}
+
+              {notes.length > 0 && <ul className="lifeline-notes" aria-live="polite" aria-label="Active power-ups">
+                {notes.map((note, idx) => <li key={idx}>{note}</li>)}
+              </ul>}
 
               <div className="relative" ref={suggestionsRef}>
                 <input
@@ -257,66 +288,22 @@ export default function PickScreen({
                 🔒 Lock In
               </motion.button>
 
-              <div className="grid grid-cols-3 gap-1.5">
-                <LifelineBtn
-                  label="Time Out"
-                  hint="+15s"
-                  available={state.lifelines.timeOut[turn]}
-                  used={!state.lifelines.timeOut[turn]}
-                  onClick={handleTimeOut}
-                  accentClass="bg-teal-500/10 border border-teal-500/20 text-teal-300"
-                />
-                <LifelineBtn
-                  label="Swap"
-                  hint="re-pick"
-                  available={state.lifelines.songSwap[turn] && hasPick}
-                  used={!state.lifelines.songSwap[turn]}
-                  onClick={handleSongSwap}
-                  accentClass="bg-orange-500/10 border border-orange-500/20 text-orange-300"
-                />
-                <LifelineBtn
-                  label="Double"
-                  hint="2 pts"
-                  available={state.lifelines.doubleDown[turn]}
-                  used={!state.lifelines.doubleDown[turn]}
-                  onClick={handleDoubleDown}
-                  accentClass="bg-amber-500/10 border border-amber-500/20 text-amber-300"
-                />
-              </div>
+              <section className="lifeline-panel" id="lifeline-powerups" aria-label="Lifeline power-ups">
+                <div className="lifeline-heading"><h2>⚡ Lifeline power-ups</h2><span className="lifeline-count">{availableCount} ready now</span></div>
+                <div className="lifeline-grid">
+                  {pickPowerUps.map(kind => <LifelineCard
+                    key={kind} kind={kind} remaining={state.lifelines[kind][turn]}
+                    enabled={kind !== 'songSwap'}
+                    blockedText={kind === 'songSwap' ? 'Available after both picks lock' : undefined}
+                    onActivate={() => { if (kind !== 'songSwap') activate(kind) }}
+                  />)}
+                </div>
+                <div className="text-xs text-white/65 mt-3">Category Veto: {state.lifelines.categoryVeto[turn] ? '1 left for a future unlocked category.' : 'used for this match.'}</div>
+              </section>
             </motion.div>
           )}
         </div>
       </div>
     </div>
-  )
-}
-
-function LifelineBtn({
-  label,
-  hint,
-  available,
-  used,
-  onClick,
-  accentClass,
-}: {
-  label: string
-  hint: string
-  available: boolean
-  used: boolean
-  onClick: () => void
-  accentClass: string
-}) {
-  return (
-    <motion.button
-      whileTap={available ? { scale: 0.93 } : undefined}
-      onClick={onClick}
-      disabled={!available}
-      className={`py-2 rounded-lg border transition-opacity ${accentClass} ${
-        available ? 'opacity-100' : 'opacity-25'
-      }`}
-    >
-      <div className="text-[10px] font-semibold leading-tight">{label}</div>
-      <div className="text-[9px] opacity-60 leading-tight">{used ? 'used' : hint}</div>
-    </motion.button>
   )
 }

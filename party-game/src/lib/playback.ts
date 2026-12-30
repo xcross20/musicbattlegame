@@ -1,3 +1,12 @@
+/** Fresh previews default to 1:30, with an earlier offset for short tracks. */
+export const PREVIEW_START_SECONDS = 90
+export const PREVIEW_LENGTH_SECONDS = 30
+
+export function previewStartForDuration(duration?: number): number {
+  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return PREVIEW_START_SECONDS
+  return Math.min(PREVIEW_START_SECONDS, Math.max(0, duration - PREVIEW_LENGTH_SECONDS))
+}
+
 /** Conservative accounting: a timer advances only when both the media clock
  * and the monotonic wall clock move forward during consecutive playing samples.
  * Seeks, stalled frames and large gaps in polling do not earn listening time. */
