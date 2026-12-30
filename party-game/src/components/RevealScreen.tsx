@@ -3,10 +3,11 @@ import { motion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
 import Countdown from './Countdown'
 import PreviewPlayer from './PreviewPlayer'
+import AiJudgePanel from './AiJudgePanel'
 import GameNav from './GameNav'
-import { advanceReveal, closeDefense, firstReveal, updatePlayback } from '../gameState'
+import { advanceReveal, beginDefense, closeDefense, firstReveal, updatePlayback } from '../gameState'
 import type { GameState } from '../App'
-import type { AiVerdict, Phase, PlayerKey, RoundWinner, SongPick } from '../types'
+import type { Phase, PlayerKey, RoundWinner, SongPick } from '../types'
 
 
 const ACCENTS: Record<PlayerKey, { text: string; ring: string; soft: string; border: string }> = {
@@ -30,7 +31,7 @@ export default function RevealScreen({
   onAward: (winner: RoundWinner) => void
   onJump: (phase: Phase) => void
 }) {
-  const { stage, solo, defendDeadline, verdict, judgeError, crowdVotes } = state.reveal
+  const { stage, solo, defender, defended, defendDeadline, verdict, judgeError, crowdVotes } = state.reveal
   const first = firstReveal(state.round)
   const progress = state.reveal.playback[solo]
   const soloPick = state.picks[solo]
@@ -38,7 +39,8 @@ export default function RevealScreen({
   const song2 = state.picks.p2
   const judging = state.judgeMode === 'ai' && !verdict && !judgeError
   const advance = (skipped = false) => setState(s => advanceReveal(s, solo, skipped))
-  const endDefense = () => setState(closeDefense)
+  const endDefense = () => setState(s=>closeDefense(s, defender, defendDeadline))
+  const speaker = defender==='p1'?state.player1.name:state.player2.name
 
   const crowdLeader = useMemo(() => {
     if (crowdVotes.p1 === crowdVotes.p2) return null
@@ -59,7 +61,7 @@ export default function RevealScreen({
         round={state.round}
       />
 
-      <div className="relative z-10 w-full max-w-3xl mx-auto flex-1 flex flex-col justify-center gap-4 p-4 sm:p-6">
+      <div className="relative z-10 w-full max-w-5xl mx-auto flex-1 flex flex-col justify-center gap-4 p-4 sm:p-6">
         {/* Prompt strip */}
         <div className="glass-card px-4 sm:px-6 py-3">
           <div className="text-[10px] uppercase tracking-[0.2em] text-white/30 mb-1">
@@ -85,7 +87,7 @@ export default function RevealScreen({
               <div role="progressbar" aria-label="Preview playback" aria-valuemin={0} aria-valuemax={30} aria-valuenow={Math.floor(30-progress.remaining)} className="h-2 bg-white/10 rounded mt-3">
                 <div className="h-full bg-lime-300 rounded transition-all" style={{width:(30-progress.remaining)/30*100+'%'}}/>
               </div>
-              <p className="text-xs text-white/50 mt-2">The clock counts actual playback, not buffering time.</p>
+              <p className="text-xs text-white/50 mt-2">Preview starts at 1:30 when the track is long enough. The clock counts actual playback, not buffering.</p>
               {progress.remaining <= 0.01 && <button onClick={()=>advance()} className="mt-5 bg-lime-300 text-black font-black px-6 py-3 rounded-lg">Continue →</button>}
             </>:<>
               <p className="py-8 text-white/60">No playable preview found for this pick. The host may continue without audio.</p>
@@ -97,53 +99,62 @@ export default function RevealScreen({
         {/* Songs */}
         <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 ${stage === 'reveal' ? 'hidden' : ''}`}>
           <SongCard
+            key={'p1-'+stage}
             pick={song1}
             name={state.player1.name}
             label="Song A"
             playerKey="p1"
             visible={stage !== 'reveal'}
             delay={0.1}
+            spotlight={stage==='defend' ? defender==='p1' : undefined}
+            allowPlayback={stage==='judge'||stage==='matchup'}
+            previewStart={state.reveal.playback.p1.startPosition}
           />
           <SongCard
+            key={'p2-'+stage}
             pick={song2}
             name={state.player2.name}
             label="Song B"
             playerKey="p2"
             visible={stage !== 'reveal'}
             delay={0.25}
+            spotlight={stage==='defend' ? defender==='p2' : undefined}
+            allowPlayback={stage==='judge'||stage==='matchup'}
+            previewStart={state.reveal.playback.p2.startPosition}
           />
         </div>
 
-        {/* Defense */}
+        {/* Head-to-head and individual timed defenses */}
+        {stage==='matchup' && (
+          <section className="glass-card-elevated text-center p-5 sm:p-8">
+            <p className="text-lime-300 font-bold tracking-widest text-xs uppercase">Head-to-head matchup</p>
+            <h2 className="text-2xl sm:text-4xl font-display font-black mt-2">Make your case</h2>
+            <p className="text-sm text-white/65 my-3">Each player gets their own 30-second defense. The other player listens without interruption.</p>
+            <button onClick={()=>setState(s=>beginDefense(s))} className="glass-btn bg-lime-300 text-black font-black px-6 py-3 w-full sm:w-auto">Start defenses →</button>
+          </section>
+        )}
         {stage === 'defend' && (
-          <motion.div
+          <motion.section key={defender}
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            className="glass-card px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className={`glass-card-elevated p-5 sm:p-8 text-center border-2 ${ACCENTS[defender].ring}`}
+            aria-label={`${speaker} defense`}
           >
-            <div className="min-w-0">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-amber-300/60 mb-1">
-                Defend your pick
-              </div>
-              <div className="text-sm text-white/60">
-                {state.player1.name} and {state.player2.name}, make your case.
-              </div>
+            <div className="text-xs uppercase tracking-[0.2em] text-amber-300 font-bold">Defend your pick · {defender===first?'1':'2'} / 2</div>
+            <h2 className={`font-display text-4xl sm:text-6xl font-black italic break-words mt-3 ${ACCENTS[defender].text}`}>{speaker}</h2>
+            <p className="text-sm text-white/70 mt-2">You have the floor. Explain why your song owns this category.</p>
+            <div className="grid grid-cols-2 gap-3 my-5">
+              {(['p1','p2'] as PlayerKey[]).map(key=><div key={key} className={`rounded-lg border p-3 ${key===defender?ACCENTS[key].ring+' '+ACCENTS[key].soft:'border-white/10'}`}>
+                <div className={`text-sm font-bold ${ACCENTS[key].text} break-words`}>{key==='p1'?state.player1.name:state.player2.name}</div>
+                <p className="text-xs text-white/70">{defended[key]?'Complete':key===defender?'Speaking now':'Waiting'}</p>
+              </div>)}
             </div>
-            <div className="flex items-center gap-3">
-              <Countdown
-                deadline={defendDeadline ?? Date.now()}
-                onEnd={endDefense}
-                label="Defend"
-                tone="amber"
-              />
-              <button
-                onClick={endDefense}
-                className="glass-btn px-3 py-2 text-xs bg-white/[0.04] border border-white/[0.08] text-white/50 hover:bg-white/[0.08] hover:text-white/80 shrink-0"
-              >
-                Skip
-              </button>
+            <div className="flex flex-wrap justify-center items-center gap-4">
+              <Countdown deadline={defendDeadline ?? Date.now()} onEnd={endDefense} label="Your 30s defense" tone="amber" />
+              <button onClick={endDefense} className="glass-btn px-5 py-3 bg-lime-300 text-black font-bold">Finish early →</button>
             </div>
-          </motion.div>
+            {state.judgeMode==='ai' && <p className="text-xs text-white/50 mt-4">The AI evaluates song metadata, not your spoken defense. No microphone is recording.</p>}
+          </motion.section>
         )}
 
         {/* Judging */}
@@ -154,7 +165,7 @@ export default function RevealScreen({
             transition={{ duration: 0.3 }}
             className="glass-card-elevated p-4 sm:p-6"
           >
-            {state.roundWinner !== null ? <div className="text-center"><p className="text-lime-300 font-bold text-sm uppercase tracking-widest">Round result final</p><p className="text-white/70 my-3">This round has already been scored.</p><button onClick={()=>onJump('winner')} className="glass-btn w-full bg-lime-300 text-black py-4 font-black">View result →</button></div> : <>
+            {state.roundWinner !== null ? <div className="text-center"><p className="text-lime-300 font-bold text-sm uppercase tracking-widest">Round result final</p><p className="text-white/70 my-3">This round has already been scored.</p>{state.judgeMode==='ai'&&verdict&&<div className="text-left mb-4"><AiJudgePanel judging={false} verdict={verdict} error={null} player1Name={state.player1.name} player2Name={state.player2.name} onAward={()=>{}} readOnly /></div>}<button onClick={()=>onJump('winner')} className="glass-btn w-full bg-lime-300 text-black py-4 font-black">View result →</button></div> : <>
             {state.judgeMode === 'ai' && (
               <AiJudgePanel
                 judging={judging}
@@ -198,6 +209,9 @@ function SongCard({
   playerKey,
   visible,
   delay,
+  spotlight,
+  allowPlayback,
+  previewStart,
 }: {
   pick: SongPick | null
   name: string
@@ -205,6 +219,9 @@ function SongCard({
   playerKey: PlayerKey
   visible: boolean
   delay: number
+  spotlight?: boolean
+  allowPlayback: boolean
+  previewStart: number
 }) {
   const accent = ACCENTS[playerKey]
   const [embedKey, setEmbedKey] = useState(0)
@@ -213,9 +230,9 @@ function SongCard({
   return (
     <motion.div
       initial={{ opacity: 0, y: 24, rotate: playerKey === 'p1' ? -1.5 : 1.5 }}
-      animate={visible ? { opacity: 1, y: 0, rotate: 0 } : {}}
+      animate={visible ? { opacity: spotlight === false ? 0.55 : 1, y: 0, rotate: 0 } : {}}
       transition={{ duration: 0.45, delay }}
-      className="rounded-2xl overflow-hidden"
+      className={`rounded-2xl overflow-hidden ${spotlight===true ? "ring-2 ring-lime-300/80 shadow-xl" : ""}`}
       style={{ background: 'rgba(255,255,255,0.04)', border: accent.border }}
     >
       <div className="px-3 sm:px-4 py-3 flex items-center gap-2">
@@ -228,6 +245,7 @@ function SongCard({
           <div className="text-[9px] uppercase tracking-[0.15em] text-white/30">{label}</div>
           <div className={`text-xs font-bold ${accent.text} truncate`}>{name}</div>
         </div>
+        {spotlight===true && <span className="ml-auto text-[10px] font-bold text-lime-300 uppercase">Speaking now</span>}
       </div>
 
       <div className="px-3 sm:px-4 pb-3">
@@ -239,12 +257,12 @@ function SongCard({
         )}
 
         <div className="relative rounded-lg overflow-hidden bg-black/40 aspect-video">
-          {visible && pick?.videoId && playing ? (
+          {visible && pick?.videoId && playing && allowPlayback ? (
             <iframe
               key={`${pick.videoId}-${embedKey}`}
               width="100%"
               height="100%"
-              src={`https://www.youtube.com/embed/${pick.videoId}?autoplay=1&rel=0&playsinline=1`}
+              src={`https://www.youtube.com/embed/${pick.videoId}?autoplay=1&rel=0&playsinline=1&start=${Math.floor(previewStart)}`}
               title={`${name} pick`}
               frameBorder="0"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -256,7 +274,7 @@ function SongCard({
               {visible && pick?.thumbnail && (
                 <img src={pick.thumbnail} alt="" className="absolute inset-0 w-full h-full object-cover opacity-70" />
               )}
-              {visible && pick?.videoId && (
+              {visible && pick?.videoId && allowPlayback && (
                 <button
                   onClick={() => {
                     setEmbedKey(k => k + 1)
@@ -273,9 +291,9 @@ function SongCard({
             </>
           )}
         </div>
-        {visible && pick?.videoId && (
+        {visible && pick?.videoId && allowPlayback && (
           <a
-            href={`https://www.youtube.com/watch?v=${pick.videoId}`}
+            href={`https://www.youtube.com/watch?v=${pick.videoId}&t=${Math.floor(previewStart)}s`}
             target="_blank"
             rel="noreferrer"
             className="mt-2 inline-block text-[10px] uppercase tracking-[0.12em] text-white/35 hover:text-white/70"
@@ -285,106 +303,6 @@ function SongCard({
         )}
       </div>
     </motion.div>
-  )
-}
-
-/* ─── AI judge ──────────────────────────────────────────────────── */
-function AiJudgePanel({
-  judging,
-  verdict,
-  error,
-  player1Name,
-  player2Name,
-  onAward,
-}: {
-  judging: boolean
-  verdict: AiVerdict | null
-  error: string | null
-  player1Name: string
-  player2Name: string
-  onAward: (winner: RoundWinner) => void
-}) {
-  if (judging) {
-    return (
-      <div className="text-center py-8">
-        <div className="w-9 h-9 border-2 border-cyan-400/30 border-t-cyan-400 rounded-full animate-spin mx-auto mb-4" />
-        <div className="text-sm text-white/50">AI Judge is weighing the two picks…</div>
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="text-center py-6">
-        <div className="text-sm text-red-300/80 mb-4">{error}</div>
-        <p className="text-xs text-white/35">Pick a winner by hand.</p>
-        <div className="grid grid-cols-2 gap-2 mt-4">
-          <AwardButton label={player1Name} accent="p1" onClick={() => onAward('p1')} />
-          <AwardButton label={player2Name} accent="p2" onClick={() => onAward('p2')} />
-        </div>
-      </div>
-    )
-  }
-
-  if (!verdict) {
-    return <div className="text-center py-8 text-sm text-white/40">Waiting for the verdict…</div>
-  }
-
-  const aiPick = verdict.winner === 'song1' ? 'p1' : verdict.winner === 'song2' ? 'p2' : null
-
-  return (
-    <div>
-      <div className="text-[10px] uppercase tracking-[0.2em] text-white/30 text-center mb-3">
-        AI Verdict
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 mb-4">
-        <ScoreBox
-          name={player1Name}
-          score={verdict.song1Score}
-          accent="p1"
-          isWinner={aiPick === 'p1'}
-        />
-        <ScoreBox
-          name={player2Name}
-          score={verdict.song2Score}
-          accent="p2"
-          isWinner={aiPick === 'p2'}
-        />
-      </div>
-
-      {verdict.reason && (
-        <div className="rounded-xl p-3.5 bg-white/[0.03] border border-white/[0.06] text-sm text-white/70 mb-4 leading-relaxed">
-          {verdict.reason}
-        </div>
-      )}
-
-      <div className="text-[10px] uppercase tracking-[0.15em] text-white/30 text-center mb-2">
-        Award the round
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <AwardButton
-          label="Song A"
-          accent="p1"
-          badge={aiPick === 'p1' ? 'AI PICK' : undefined}
-          onClick={() => onAward('p1')}
-        />
-        <AwardButton
-          label="Song B"
-          accent="p2"
-          badge={aiPick === 'p2' ? 'AI PICK' : undefined}
-          onClick={() => onAward('p2')}
-        />
-      </div>
-      {aiPick === null && (
-        <button
-          onClick={() => onAward('tie')}
-          className="mt-2 w-full glass-btn py-3 text-sm bg-white/[0.04] border border-white/[0.08] text-white/50 hover:bg-white/[0.08]"
-        >
-          Tie — no points
-        </button>
-      )}
-    </div>
   )
 }
 
@@ -489,35 +407,6 @@ function CrowdJudgePanel({
 }
 
 /* ─── Shared bits ───────────────────────────────────────────────── */
-function ScoreBox({
-  name,
-  score,
-  accent,
-  isWinner,
-}: {
-  name: string
-  score: number
-  accent: PlayerKey
-  isWinner: boolean
-}) {
-  const a = ACCENTS[accent]
-  return (
-    <div
-      className={`rounded-xl p-4 text-center border ${a.soft} ${a.ring} ${
-        isWinner ? 'ring-2 ring-amber-300/50' : ''
-      }`}
-    >
-      <div className="text-[10px] uppercase tracking-[0.15em] text-white/40 mb-1 truncate">
-        {name}
-      </div>
-      <div className={`font-display text-4xl font-bold ${a.text}`}>{score}</div>
-      {isWinner && (
-        <div className="text-[9px] uppercase tracking-[0.15em] text-amber-300 mt-1">AI pick</div>
-      )}
-    </div>
-  )
-}
-
 function AwardButton({
   label,
   accent,

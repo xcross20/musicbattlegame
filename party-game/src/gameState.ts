@@ -1,19 +1,23 @@
-import { isUsedPrompt } from './lib/categoryLibrary'
+import { categoryLibrary, isUsedPrompt } from './lib/categoryLibrary'
+import { PREVIEW_START_SECONDS } from './lib/playback'
 import type { AiVerdict, JudgeMode, LifelineFlags, Phase, PlayerKey, PlayerState, Prompt, RoundWinner, SongPick } from './types'
 import { DEFEND_SECONDS, PICK_SECONDS, TIME_OUT_BONUS } from './types'
 
 export interface Draft { query: string; selected: SongPick | null }
-export interface SoloProgress { remaining: number; position: number; skipped: boolean }
+export interface SoloProgress { remaining: number; position: number; startPosition: number; skipped: boolean }
 export interface RevealProgress {
-  stage: 'reveal' | 'defend' | 'judge'
+  stage: 'reveal' | 'matchup' | 'defend' | 'judge'
   solo: PlayerKey
   playback: Record<PlayerKey, SoloProgress>
   defendDeadline: number | null
+  defender: PlayerKey
+  defended: Record<PlayerKey, boolean>
   verdict: AiVerdict | null
   judgeError: string | null
   crowdVotes: Record<PlayerKey, number>
 }
 export interface GameState {
+  schemaVersion: 2
   gameId: string | null
   phase: Phase
   player1: PlayerState
@@ -30,6 +34,8 @@ export interface GameState {
   locked: Record<PlayerKey, boolean>
   drafts: Record<PlayerKey, Draft>
   pickDeadline: number | null
+  revealStarted: boolean
+  lifelineNotes: Record<PlayerKey, string[]>
   lifelines: LifelineFlags
   doubled: Record<PlayerKey, boolean>
   reveal: RevealProgress
@@ -48,19 +54,24 @@ export const STORAGE_KEY = 'song-battle-v2'
 const blank = (): Draft => ({ query: '', selected: null })
 export const firstReveal = (round: number): PlayerKey => round % 2 === 1 ? 'p1' : 'p2'
 export const other = (key: PlayerKey): PlayerKey => key === 'p1' ? 'p2' : 'p1'
-const solo = (): SoloProgress => ({ remaining: 30, position: 0, skipped: false })
+const solo = (): SoloProgress => ({ remaining: 30, position: PREVIEW_START_SECONDS, startPosition: PREVIEW_START_SECONDS, skipped: false })
 const newReveal = (round: number): RevealProgress => ({
   stage: 'reveal', solo: firstReveal(round), playback: { p1: solo(), p2: solo() },
-  defendDeadline: null, verdict: null, judgeError: null, crowdVotes: { p1: 0, p2: 0 },
+  defendDeadline: null, defender: firstReveal(round), defended: { p1: false, p2: false }, verdict: null, judgeError: null, crowdVotes: { p1: 0, p2: 0 },
+})
+const both = (): Record<PlayerKey, boolean> => ({ p1: true, p2: true })
+const freshLifelines = (): LifelineFlags => ({
+  timeOut: both(), songSwap: both(), doubleDown: both(), phoneFriend: both(),
+  categoryVeto: both(), crowdHype: both(), judgesClue: both(),
 })
 export function freshGame(): GameState {
   return {
-    gameId: null, phase: 'setup', player1: { name: 'Player 1', points: 0 },
+    schemaVersion: 2, gameId: null, phase: 'setup', player1: { name: 'Player 1', points: 0 },
     player2: { name: 'Player 2', points: 0 }, judgeMode: 'ai', targetPoints: 2,
     defenseEnabled: true, round: 1, prompt: placeholder, promptSelected: false,
     categoryLocked: false, usedPromptIds: [], picks: { p1: null, p2: null },
-    locked: { p1: false, p2: false }, drafts: { p1: blank(), p2: blank() }, pickDeadline: null,
-    lifelines: { timeOut: { p1: true, p2: true }, songSwap: { p1: true, p2: true }, doubleDown: { p1: true, p2: true } },
+    locked: { p1: false, p2: false }, drafts: { p1: blank(), p2: blank() }, pickDeadline: null, revealStarted: false, lifelineNotes: { p1: [], p2: [] },
+    lifelines: freshLifelines(),
     doubled: { p1: false, p2: false }, reveal: newReveal(1), roundWinner: null, champion: null,
   }
 }
@@ -73,7 +84,7 @@ export const phases: Phase[] = ['setup','prompt','pick','reveal','winner']
 export function furthest(s: GameState): Phase {
   if (!s.gameId) return 'setup'
   if (s.roundWinner !== null) return 'winner'
-  if (s.locked.p1 && s.locked.p2) return 'reveal'
+  if (s.locked.p1 && s.locked.p2 && s.revealStarted) return 'reveal'
   if (s.categoryLocked) return 'pick'
   return 'prompt'
 }
@@ -94,7 +105,27 @@ export function restoreGame(raw: string | null): GameState {
     const result: GameState = { ...base, ...saved,
       gameId: legacy && (saved.phase !== 'setup' || saved.promptSelected || saved.round > 1) ? 'migrated-' + Date.now() : saved.gameId ?? null,
       categoryLocked: saved.categoryLocked ?? (saved.phase === 'pick' || saved.locked.p1 || saved.locked.p2),
+      schemaVersion: 2,
+      lifelines: { ...freshLifelines(), ...saved.lifelines },
+      revealStarted: saved.revealStarted ?? (saved.locked.p1 && saved.locked.p2),
       reveal: { ...newReveal(saved.round), ...saved.reveal },
+    }
+    if (saved.schemaVersion !== 2) {
+      // Preserve completed or partial previews from old sessions, but begin any
+      // entirely unplayed selection at the new 1:30 offset.
+      for (const key of ['p1', 'p2'] as PlayerKey[]) {
+        const progress = result.reveal.playback[key]
+        if (progress.remaining === 30 && progress.position === 0 && !progress.skipped)
+          result.reveal.playback[key] = { ...progress, position: PREVIEW_START_SECONDS }
+      }
+      if (result.reveal.stage === 'judge') result.reveal.defended = {p1:true,p2:true}
+    }
+    for (const key of ['p1','p2'] as PlayerKey[]) {
+      const progress = result.reveal.playback[key]
+      if (!Number.isFinite(progress.startPosition)) {
+        const estimated = Math.max(0,progress.position-(30-progress.remaining))
+        result.reveal.playback[key] = {...progress,startPosition: estimated}
+      }
     }
     if (result.roundWinner !== null) result.reveal = { ...result.reveal, stage: 'judge' }
     if (!canVisit(result, result.phase)) result.phase = furthest(result)
@@ -123,21 +154,57 @@ export function lockPick(s: GameState, key: PlayerKey): GameState {
   if (s.locked[key] || activePlayer(s) !== key || s.pickDeadline === null || s.roundWinner !== null) return s
   const draft = s.drafts[key]
   const pick: SongPick = draft.selected ?? { title: draft.query.trim() || '(no pick)', artist: '', videoId: '', thumbnail: '' }
-  return { ...s, phase: key === 'p2' && s.phase === 'pick' ? 'reveal' : s.phase,
+  return { ...s,
     picks: { ...s.picks, [key]: pick }, locked: { ...s.locked, [key]: true }, pickDeadline: null }
 }
-export function consumeLifeline(s: GameState, key: PlayerKey, kind: keyof LifelineFlags, now = Date.now()): GameState {
-  if (s.phase !== 'pick' || s.locked[key] || activePlayer(s) !== key || s.pickDeadline === null || s.pickDeadline <= now || !s.lifelines[kind][key]) return s
+export function beginReveal(s: GameState): GameState {
+  if (s.phase !== 'pick' || s.revealStarted || !s.locked.p1 || !s.locked.p2 || s.roundWinner !== null) return s
+  return { ...s, phase: 'reveal', revealStarted: true }
+}
+function useFlag(s: GameState, key: PlayerKey, kind: keyof LifelineFlags, note: string): GameState {
   return { ...s, lifelines: { ...s.lifelines, [kind]: { ...s.lifelines[kind], [key]: false } },
-    pickDeadline: kind === 'timeOut' ? s.pickDeadline + TIME_OUT_BONUS * 1000 : s.pickDeadline,
-    doubled: kind === 'doubleDown' ? { ...s.doubled, [key]: true } : s.doubled,
-    drafts: kind === 'songSwap' ? { ...s.drafts, [key]: blank() } : s.drafts }
+    lifelineNotes: { ...s.lifelineNotes, [key]: [...s.lifelineNotes[key], note] } }
+}
+function clue(prompt: Prompt): string {
+  if (prompt.kind === 'era') return `Check the original release date${prompt.yearFrom ? ` (${prompt.yearFrom}–${prompt.yearTo})` : ''}; a title that merely evokes the period isn't enough. ${prompt.hint ?? ''}`.trim()
+  if (prompt.kind === 'genre') return `Prioritize a track genuinely recognized as this genre, not merely an artist associated with it. ${prompt.hint ?? ''}`.trim()
+  if (prompt.kind === 'situation') return `Imagine the exact scene. Choose a track whose mood, theme and energy work as its soundtrack. ${prompt.hint ?? ''}`.trim()
+  return `Choose for the specific feeling the prompt evokes, weighing the track's atmosphere and theme before fame. ${prompt.hint ?? ''}`.trim()
+}
+export function consumeLifeline(s: GameState, key: PlayerKey, kind: keyof LifelineFlags, now = Date.now()): GameState {
+  if (s.phase !== 'pick' || s.revealStarted || s.locked[key] || activePlayer(s) !== key || s.pickDeadline === null || s.pickDeadline <= now || !s.lifelines[kind][key]) return s
+  switch (kind) {
+    case 'timeOut': return { ...useFlag(s,key,kind,'Time-Out: +30 seconds.'), pickDeadline: s.pickDeadline + TIME_OUT_BONUS * 1000 }
+    case 'doubleDown': return { ...useFlag(s,key,kind,'Double Down: earn 2 points if you win.'), doubled: { ...s.doubled, [key]: true } }
+    case 'phoneFriend': return useFlag(s,key,kind,'Phone-a-Friend: ask someone for a song suggestion now; your clock continues. No automatic call.')
+    case 'crowdHype': return { ...useFlag(s,key,kind,'Crowd Hype: +15 seconds for audience support.'), pickDeadline: s.pickDeadline + 15000 }
+    case 'judgesClue': return useFlag(s,key,kind,clue(s.prompt))
+    case 'songSwap':
+      if (!s.drafts[key].query.trim() && !s.drafts[key].selected) return s
+      return { ...useFlag(s,key,kind,'Song Swap: replace your pick before revealing.'), drafts: { ...s.drafts, [key]: blank() }, pickDeadline: Math.max(s.pickDeadline,now + PICK_SECONDS*1000) }
+    default: return s
+  }
+}
+export function swapLockedPick(s: GameState, key: PlayerKey): GameState {
+  if (s.phase !== 'pick' || s.revealStarted || !s.locked.p1 || !s.locked.p2 || !s.lifelines.songSwap[key]) return s
+  const revised = useFlag(s,key,'songSwap','Song Swap: select a replacement in a fresh 30-second turn.')
+  return { ...revised, picks: { ...s.picks, [key]: null }, locked: { ...s.locked, [key]: false },
+    drafts: { ...s.drafts, [key]: blank() }, pickDeadline: null }
+}
+export function vetoCategory(s: GameState, key: PlayerKey, random = Math.random()): GameState {
+  if (s.phase !== 'prompt' || s.categoryLocked || !s.promptSelected || !s.lifelines.categoryVeto[key]) return s
+  const blocked = [...new Set([...s.usedPromptIds,s.prompt.id])]
+  const eligible = categoryLibrary.filter(p=>!isUsedPrompt(blocked,p))
+  if (!eligible.length) return s
+  const next = eligible[Math.max(0,Math.min(eligible.length-1,Math.floor(random*eligible.length)))]
+  const revised = useFlag(s,key,'categoryVeto','Category Veto: a new category was drawn.')
+  return { ...revised, prompt: next, promptSelected: true, usedPromptIds: blocked }
 }
 export const roundToken = (s: GameState) => `${s.gameId}:${s.round}`
 export function updatePlayback(s: GameState, key: PlayerKey, remaining: number, position: number): GameState {
   if (s.reveal.stage !== 'reveal' || s.reveal.solo !== key || s.roundWinner !== null || !Number.isFinite(remaining) || !Number.isFinite(position)) return s
   const previous = s.reveal.playback[key]
-  const next = { remaining: Math.max(0, Math.min(previous.remaining, remaining)), position: Math.max(0, position), skipped: false }
+  const next = { remaining: Math.max(0, Math.min(previous.remaining, remaining)), position: Math.max(0, position), startPosition: previous.remaining === 30 && remaining === 30 ? Math.max(0, position) : previous.startPosition, skipped: false }
   return { ...s, reveal: { ...s.reveal, playback: { ...s.reveal.playback, [key]: next } } }
 }
 export function advanceReveal(s: GameState, key: PlayerKey, skipped = false, now = Date.now()): GameState {
@@ -146,13 +213,22 @@ export function advanceReveal(s: GameState, key: PlayerKey, skipped = false, now
   const reveal = { ...s.reveal, playback: { ...s.reveal.playback, [key]: { ...s.reveal.playback[key], skipped } } }
   if (key === firstReveal(s.round)) reveal.solo = other(key)
   else {
-    reveal.stage = s.defenseEnabled ? 'defend' : 'judge'
-    reveal.defendDeadline = s.defenseEnabled ? now + DEFEND_SECONDS * 1000 : null
+    reveal.stage = s.defenseEnabled ? 'matchup' : 'judge'
+    reveal.defender = firstReveal(s.round)
+    reveal.defendDeadline = null
   }
   return { ...s, reveal }
 }
-export function closeDefense(s: GameState): GameState {
-  return s.reveal.stage === 'defend' ? { ...s, reveal: { ...s.reveal, stage: 'judge' } } : s
+export function beginDefense(s: GameState, now = Date.now()): GameState {
+  if (s.phase !== 'reveal' || s.reveal.stage !== 'matchup' || !s.defenseEnabled || s.roundWinner !== null) return s
+  return { ...s, reveal: { ...s.reveal, stage: 'defend', defender: firstReveal(s.round), defendDeadline: now+DEFEND_SECONDS*1000 } }
+}
+export function closeDefense(s: GameState, key: PlayerKey, deadline: number | null, now = Date.now()): GameState {
+  if (s.reveal.stage !== 'defend' || s.reveal.defender !== key || s.reveal.defendDeadline !== deadline || s.reveal.defended[key]) return s
+  const defended = { ...s.reveal.defended, [key]: true }
+  if (defended.p1 && defended.p2)
+    return { ...s, reveal: { ...s.reveal, defended, stage: 'judge', defendDeadline: null } }
+  return { ...s, reveal: { ...s.reveal, defended, defender: other(key), defendDeadline: now + DEFEND_SECONDS*1000 } }
 }
 export function recordAward(s: GameState, winner: RoundWinner, token: string): GameState {
   if (roundToken(s) !== token || s.phase !== 'reveal' || !s.locked.p1 || !s.locked.p2 || s.reveal.stage !== 'judge' || s.roundWinner !== null) return s
@@ -166,6 +242,7 @@ export function nextRound(s: GameState, token: string): GameState {
   if (roundToken(s) !== token || s.phase !== 'winner' || s.roundWinner === null || s.champion !== null) return s
   const fresh = freshGame()
   return { ...s, phase: 'prompt', round: s.round + 1, prompt: fresh.prompt, promptSelected: false, categoryLocked: false,
-    picks: fresh.picks, locked: fresh.locked, drafts: fresh.drafts, pickDeadline: null,
+    picks: fresh.picks, locked: fresh.locked, drafts: fresh.drafts, pickDeadline: null, revealStarted: false,
+    lifelineNotes: fresh.lifelineNotes, lifelines: { ...s.lifelines, timeOut: both(), crowdHype: both() },
     doubled: fresh.doubled, reveal: newReveal(s.round + 1), roundWinner: null, champion: null }
 }

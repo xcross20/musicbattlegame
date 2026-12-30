@@ -4,7 +4,8 @@ import SceneBackground from './SceneBackground'
 import GameNav from './GameNav'
 import { canonicalPrompt, canonicalPromptId, categoryLibrary, categorySearchableText, normalizeCategoryText } from '../lib/categoryLibrary'
 import type { GameState } from '../App'
-import type { Phase, Prompt, PromptKind } from '../types'
+import type { Phase, PlayerKey, Prompt, PromptKind } from '../types'
+import LifelineCard from './LifelineCard'
 import './PromptScreen.css'
 
 const families: { name: string; kind: PromptKind; color: string; icon: string; description: string }[] = [
@@ -24,11 +25,12 @@ function shuffle<T>(items: T[]): T[] {
 }
 const random = <T,>(items: T[]): T => items[Math.floor(Math.random() * items.length)]
 
-export default function PromptScreen({ state, onSelect, onStartPicking, onJump }: {
+export default function PromptScreen({ state, onSelect, onStartPicking, onJump, onVeto }: {
   state: GameState
   onSelect: (p: Prompt) => void
   onStartPicking: () => void
   onJump: (p: Phase) => void
+  onVeto: (key: PlayerKey) => void
 }) {
   const [seed, setSeed] = useState(() => shuffle(categoryLibrary))
   const [expanded, setExpanded] = useState<PromptKind[]>([])
@@ -58,6 +60,7 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump }
   const shown = board.flatMap(f => f.tiles)
   const drawPool = shown.filter(p => p.id !== selectedId)
   const canDraw = !frozen && !busy && drawPool.length > 0
+  const canVeto = !frozen && !busy && state.promptSelected && available.some(p => p.id !== selectedId)
 
   function choose(prompt: Prompt) {
     if (frozen || busyRef.current) return
@@ -121,6 +124,26 @@ export default function PromptScreen({ state, onSelect, onStartPicking, onJump }
           <div className="board-selection-copy"><span className="board-selection-label">{busy ? 'DRAW IN PROGRESS' : frozen ? 'LOCKED CATEGORY' : 'SELECTED CATEGORY'}</span><h2>{busy ? 'Finding your battleground…' : state.promptSelected ? state.prompt.text : 'Choose your battleground'}</h2>{!busy && state.prompt.hint && <p>{state.prompt.hint}</p>}</div>
           <button type="button" className="board-primary board-lock" disabled={!state.promptSelected || busy} onClick={onStartPicking}>{frozen ? 'CONTINUE →' : 'LOCK IN →'}</button>
         </motion.div>
+        <section className="lifeline-panel board-veto" aria-label="Category power-ups">
+          <div className="lifeline-heading">
+            <h2>⚡ Category power-ups</h2>
+            <span className="lifeline-count">{Number(state.lifelines.categoryVeto.p1) + Number(state.lifelines.categoryVeto.p2)} / 2 vetoes left</span>
+            <p>{frozen ? 'This round’s category is locked.' : state.promptSelected ? 'Reject the category to draw a different one.' : 'Choose a category to activate a veto.'}</p>
+          </div>
+          <div className="lifeline-grid">
+            {(['p1', 'p2'] as const).map(key => <LifelineCard key={key} kind="categoryVeto"
+              playerName={key === 'p1' ? state.player1.name : state.player2.name}
+              remaining={state.lifelines.categoryVeto[key]}
+              enabled={canVeto}
+              onActivate={() => { setQuery(''); onVeto(key) }}
+              blockedText={frozen ? 'Category locked' : !state.promptSelected ? 'Choose a category first' : !canVeto ? 'No alternative category' : undefined} />)}
+          </div>
+        </section>
+        <div aria-live="polite" className="board-veto-feedback">
+          {(['p1', 'p2'] as const).flatMap(key => state.lifelineNotes[key]
+            .filter(note => note.startsWith('Category Veto'))
+            .map((note, idx) => <p key={key + idx}>{key === 'p1' ? state.player1.name : state.player2.name} · {note}</p>))}
+        </div>
         <div className="board-meta" aria-live="polite"><span>{term ? `${matches.length} results` : `${availableCount} unused categories`}</span><span>{frozen ? 'Category locked · Round in progress' : 'Choose a tile or let fate decide'}</span></div>
 
         {empty ? <section className="board-empty" role="status"><h2>{term ? 'No categories match' : 'Every category has been played'}</h2><p>{term ? 'Try a different search.' : 'Start a new match to reset the board.'}</p>{term && <button className="board-secondary" onClick={() => setQuery('')}>Clear search</button>}</section> : (

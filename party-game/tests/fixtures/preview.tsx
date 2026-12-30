@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import PreviewPlayer from '../../src/components/PreviewPlayer'
+import { PREVIEW_START_SECONDS } from '../../src/lib/playback'
 
 // Test harness only: no real artist, track, video, iframe, or network request
 // participates. The browser spec installs a synthetic YouTube-compatible clock.
-type Snapshot = { seconds: number; position: number; done: number; skipped: number }
-const empty: Snapshot = { seconds: 30, position: 0, done: 0, skipped: 0 }
+type Snapshot = { seconds: number; position?: number; done: number; skipped: number }
+const empty: Snapshot = { seconds: 30, done: 0, skipped: 0 }
 function Fixture() {
   const [snapshot, setSnapshot] = useState<Snapshot>(() => JSON.parse(sessionStorage.getItem('fixture-preview') || 'null') || empty)
   const [mounted, setMounted] = useState(true)
@@ -13,7 +14,7 @@ function Fixture() {
   return (
     <main>
       <span data-testid="remaining">{snapshot.seconds.toFixed(3)}</span>
-      <span data-testid="position">{snapshot.position.toFixed(3)}</span>
+      <span data-testid="position">{(snapshot.position ?? PREVIEW_START_SECONDS).toFixed(3)}</span>
       <span data-testid="done">{snapshot.done}</span>
       <span data-testid="skipped">{snapshot.skipped}</span>
       <button onClick={() => setMounted(m => !m)}>{mounted ? 'Unmount' : 'Mount'}</button>

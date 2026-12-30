@@ -18,7 +18,7 @@ async function setup(page: Page, mode: 'AI Judge' | 'Human Judge' | 'Crowd Vote'
   await expect(page.getByRole('textbox', { name: 'Player 1 name' })).toHaveValue('Immanuel')
   await expect(page.getByRole('textbox', { name: 'Player 2 name' })).toHaveValue('Tiffy')
   await page.getByRole('button', { name: new RegExp(mode) }).click()
-  if (!defense) await page.getByRole('button', { name: /15-second defense/ }).click()
+  if (!defense) await page.getByRole('button', { name: /30-second defenses/ }).click()
   await page.getByRole('button', { name: 'Start Battle' }).click()
   await expect(page).toHaveURL(/#\/prompt/)
   await page.reload()
@@ -34,6 +34,9 @@ async function choose(page: Page, title: string) {
   await page.getByRole('button', { name: /start my 30s/i }).click()
   await page.getByRole('textbox', { name: 'Search a song' }).fill(title)
   await page.getByRole('button', { name: /Lock In/ }).click()
+}
+async function revealSongs(page: Page) {
+  await page.getByRole('button',{name:/Reveal songs/}).click()
 }
 async function soloFallback(page: Page) {
   await page.getByRole('button', { name: /Continue without preview/ }).click()
@@ -60,6 +63,7 @@ test('human match preserves drafts, deadlines, lifelines, locks and idempotent a
   await page.reload()
   expect((await session(page)).locked.p1).toBe(true)
   await choose(page,'Original test selection B')
+  await revealSongs(page)
   await expect(page).toHaveURL(/#\/reveal/)
   await soloFallback(page)
   await page.reload()
@@ -68,11 +72,16 @@ test('human match preserves drafts, deadlines, lifelines, locks and idempotent a
   await expect(page.getByText('Both picks are locked')).toBeVisible()
   await page.goForward()
   await soloFallback(page)
-  await expect(page.getByText('Defend your pick')).toBeVisible()
+  await page.getByRole('button',{name:/Start defenses/}).click()
+  await expect(page.getByRole('region',{name:'Immanuel defense'})).toBeVisible()
   const deadline = (await session(page)).reveal.defendDeadline
   await page.reload()
   expect((await session(page)).reveal.defendDeadline).toBe(deadline)
-  await page.getByRole('button', { name: 'Skip', exact: true }).click()
+  await page.getByRole('button', { name: /Finish early/ }).click()
+  await expect(page.getByRole('region',{name:'Tiffy defense'})).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('region',{name:'Tiffy defense'})).toBeVisible()
+  await page.getByRole('button', { name: /Finish early/ }).click()
   await page.getByRole('button', { name: 'Immanuel', exact: true }).click()
   await expect(page).toHaveURL(/#\/winner/)
   expect((await session(page)).player1.points).toBe(2)
@@ -88,6 +97,7 @@ test('crowd votes persist across reload and subsequent round cannot reuse catego
   const selected = await setup(page,'Crowd Vote')
   await choose(page,'Synthetic song A')
   await choose(page,'Synthetic song B')
+  await revealSongs(page)
   await soloFallback(page); await soloFallback(page)
   await page.getByRole('button', { name: /Song A Immanuel/ }).click()
   await page.getByRole('button', { name: /Song A Immanuel/ }).click()
@@ -109,6 +119,7 @@ test('crowd votes persist across reload and subsequent round cannot reuse catego
 test('AI verdict persists and score is awarded once', async ({ page }) => {
   await setup(page,'AI Judge')
   await choose(page,'Synthetic pick A'); await choose(page,'Synthetic pick B')
+  await revealSongs(page)
   await soloFallback(page); await soloFallback(page)
   await expect(page.getByText('Synthetic test verdict')).toBeVisible()
   await page.reload()
@@ -134,6 +145,7 @@ test('two synthetic 30-second reveals resume actual listening and compare only a
         ;(window as any).__syntheticPause = () => this.pauseVideo()
         setTimeout(() => { if (!this.disposed) { this.events.onReady?.(); this.events.onAutoplayBlocked?.() } }, 0)
       }
+      getDuration() { return 200 }
       getPlayerState() { return this.mode }
       getPlaybackRate() { return 1 }
       getCurrentTime() { return this.offset + (this.mode === 1 ? (performance.now()-this.start)/1000 : 0) }
@@ -157,7 +169,9 @@ test('two synthetic 30-second reveals resume actual listening and compare only a
     await page.getByRole('button',{name:new RegExp(title+' Synthetic artist')}).click()
     await page.getByRole('button',{name:/Lock In/}).click()
   }
+  await revealSongs(page)
   await expect(page.getByRole('status')).toContainText('Autoplay is blocked')
+  expect((await session(page)).reveal.playback.p1.position).toBe(90)
   await page.getByRole('button',{name:'Play / resume'}).click()
   await page.clock.runFor(11000)
   await page.evaluate(() => (window as any).__syntheticPause())
@@ -192,5 +206,58 @@ test('expired pick deadline locks draft instead of resetting on navigation', asy
   expect((await session(page)).locked.p1).toBe(true)
   expect((await session(page)).picks.p1.title).toBe('Time-bound draft')
   await page.goForward()
-  await expect(page.getByText('Immanuel is locked in. Do not peek. You get 30 seconds.')).toBeVisible()
+  await expect(page.getByRole('button',{name:/start my 30s/i})).toBeVisible()
+  expect((await session(page)).locked.p1).toBe(true)
+})
+test('individual defense clocks auto-advance and stay independent during refresh', async ({ page }) => {
+  await setup(page,'Human Judge',true)
+  await choose(page,'Synthetic A'); await choose(page,'Synthetic B')
+  await revealSongs(page); await soloFallback(page); await soloFallback(page)
+  await page.clock.install()
+  await page.getByRole('button',{name:/Start defenses/}).click()
+  await expect(page.getByRole('region',{name:'Immanuel defense'})).toBeVisible()
+  const first = (await session(page)).reveal.defendDeadline
+  expect(first - await page.evaluate(()=>Date.now())).toBeGreaterThan(29000)
+  await page.clock.runFor(12000)
+  await page.reload()
+  await expect(page.getByRole('region',{name:'Immanuel defense'})).toBeVisible()
+  expect((await session(page)).reveal.defendDeadline).toBe(first)
+  await page.clock.runFor(18050)
+  await expect(page.getByRole('region',{name:'Tiffy defense'})).toBeVisible()
+  const second = (await session(page)).reveal.defendDeadline
+  expect(second - await page.evaluate(()=>Date.now())).toBeGreaterThan(29000)
+  await page.clock.runFor(30050)
+  await expect(page.getByText("Judge's Decision")).toBeVisible()
+  expect((await session(page)).reveal.defended).toEqual({p1:true,p2:true})
+})
+test('weighted judge scorecard shows exact rubric and preserves rationale after final award', async ({ page }) => {
+  await setup(page,'AI Judge')
+  const judge = (score:number) => ({
+    criteria:Object.fromEntries(['categoryRelevance','emotionalLyricalFit','musicalEnergyAtmosphere','culturalImpact','creativity'].map(key=>[key,{points:score,reason:'Synthetic criterion evidence'}])),
+    total:score, releaseYear:null, yearSource:'unknown', eligibility:'uncertain',
+    eligibilityReason:'Synthetic metadata; verify before awarding', uncertainty:'No independently verified audio or metadata'
+  })
+  await page.route('**/api/ai-judge', route=>route.fulfill({json:{
+    song1Score:92,song2Score:71,winner:'song1',reason:'Synthetic detailed winner rationale',
+    opponentStrength:'Synthetic opponent strength',rubricVersion:'weighted-v2',
+    breakdown:{song1:judge(92),song2:judge(71)}
+  }}))
+  await choose(page,'Synthetic pick A'); await choose(page,'Synthetic pick B')
+  await revealSongs(page); await soloFallback(page); await soloFallback(page)
+  await expect(page.getByText('Weighted scorecard')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Category relevance',exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Emotional and lyrical fit',exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Musical energy and atmosphere',exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Cultural impact',exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Creativity of selection',exact:true})).toBeVisible()
+  await expect(page.getByText('Synthetic detailed winner rationale')).toBeVisible()
+  await expect(page.getByText('Synthetic opponent strength')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Synthetic detailed winner rationale')).toBeVisible()
+  await page.getByRole('button',{name:/Song A AI PICK/}).click()
+  await page.goBack()
+  await expect(page.getByText('Round result final')).toBeVisible()
+  await expect(page.getByText('Weighted scorecard')).toBeVisible()
+  await expect(page.getByRole('button',{name:/Song A AI PICK/})).toHaveCount(0)
+  await page.screenshot({path:'test-results/weighted-verdict.png',fullPage:true})
 })

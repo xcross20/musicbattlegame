@@ -6,9 +6,9 @@ import RevealScreen from './components/RevealScreen'
 import WinnerScreen from './components/WinnerScreen'
 import { judgeWithAi, pickLabel } from './lib/api'
 import { playEffect, unlockEffects } from './lib/sound'
-import { activePlayer, canVisit, choosePrompt, closeDefense, freshGame, furthest, lockCategory, lockPick, makeGame, navigate, nextRound, recordAward, restoreGame, roundToken, STORAGE_KEY } from './gameState'
+import { activePlayer, canVisit, choosePrompt, closeDefense, freshGame, furthest, lockCategory, lockPick, makeGame, navigate, nextRound, recordAward, restoreGame, roundToken, vetoCategory, STORAGE_KEY } from './gameState'
 import type { GameState, GameConfig } from './gameState'
-import type { Phase, Prompt, RoundWinner, JudgeMode } from './types'
+import type { Phase, Prompt, RoundWinner, JudgeMode, PlayerKey } from './types'
 export type { GameState } from './gameState'
 
 const phaseHash = (phase: Phase) => '#/' + phase
@@ -90,14 +90,15 @@ export default function App() {
     if (state.reveal.stage !== 'defend' || state.reveal.defendDeadline === null) return
     const token = roundToken(state)
     const deadline = state.reveal.defendDeadline
-    const timer = window.setTimeout(() => commit(s => roundToken(s) === token ? closeDefense(s) : s), Math.max(0, deadline - Date.now()))
+    const defender = state.reveal.defender
+    const timer = window.setTimeout(() => commit(s => roundToken(s) === token ? closeDefense(s, defender, deadline) : s), Math.max(0, deadline - Date.now()))
     return () => clearTimeout(timer)
-  }, [state.gameId, state.round, state.reveal.stage, state.reveal.defendDeadline, commit])
+  }, [state.gameId, state.round, state.reveal.stage, state.reveal.defender, state.reveal.defendDeadline, commit])
 
   // AI prefetch is owned by the round, not a mounted reveal screen.
   useEffect(() => {
     const token = roundToken(state)
-    if (state.judgeMode !== 'ai' || !state.locked.p1 || !state.locked.p2 ||
+    if (state.judgeMode !== 'ai' || !state.revealStarted || !state.locked.p1 || !state.locked.p2 ||
         state.roundWinner !== null || state.reveal.verdict || state.reveal.judgeError || requested.current === token) return
     requested.current = token
     const p = state.prompt
@@ -107,7 +108,7 @@ export default function App() {
       player1Name: state.player1.name, player2Name: state.player2.name })
       .then(verdict => commit(s => roundToken(s) === token ? { ...s, reveal: { ...s.reveal, verdict } } : s))
       .catch(() => commit(s => roundToken(s) === token ? { ...s, reveal: { ...s.reveal, judgeError: 'AI judge unavailable. You can award this round manually.' } } : s))
-  }, [state.gameId, state.round, state.locked.p1, state.locked.p2, state.judgeMode, state.reveal.verdict, state.reveal.judgeError, state.roundWinner, commit])
+  }, [state.gameId, state.round, state.locked.p1, state.locked.p2, state.revealStarted, state.judgeMode, state.reveal.verdict, state.reveal.judgeError, state.roundWinner, commit])
 
   const token = roundToken(state)
   const onJump = (phase: Phase) => commit(s => navigate(s, phase))
@@ -119,7 +120,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0f0a1e] text-white">
       <div className="relative z-30 flex items-center justify-between px-4 py-2 bg-[#0b101c] border-b border-white/10 text-[10px] tracking-widest uppercase">
-        <span className="font-bold text-white/60">Song Battle · V2</span>
+        <span className="font-bold text-white/60">Song Battle · V2.1</span>
         <button type="button" aria-pressed={effects} onClick={toggleEffects} className="text-lime-200 px-2 py-1 rounded border border-white/20">Effects {effects ? 'on' : 'off'}</button>
       </div>
       {storageFailed && <div role="alert" className="text-center text-xs bg-amber-900 text-white p-2">Session storage is unavailable. Keep this tab open to retain your match.</div>}
@@ -128,7 +129,7 @@ export default function App() {
           player2Name: state.player2.name === 'Player 2' ? '' : state.player2.name, judgeMode: state.judgeMode,
           targetPoints: state.targetPoints, defenseEnabled: state.defenseEnabled }} />}
       {state.phase === 'prompt' && <PromptScreen state={state} onSelect={(p: Prompt) => commit(s => roundToken(s) === token ? choosePrompt(s, p) : s)}
-        onStartPicking={() => commit(s => roundToken(s) === token ? lockCategory(s) : s)} onJump={onJump} />}
+        onStartPicking={() => commit(s => roundToken(s) === token ? lockCategory(s) : s)} onVeto={(key: PlayerKey) => commit(s => roundToken(s) === token ? vetoCategory(s,key) : s)} onJump={onJump} />}
       {state.phase === 'pick' && <PickScreen key={token} state={state}
         setState={action => commit(s => roundToken(s) === token ? (typeof action === 'function' ? action(s) : action) : s)} onJump={onJump} />}
       {state.phase === 'reveal' && <RevealScreen key={token} state={state}
@@ -342,10 +343,10 @@ function SetupScreen({
                   defenseEnabled ? 'text-cyan-300' : 'text-white/60'
                 }`}
               >
-                15-second defense
+                30-second defenses
               </div>
               <div className="text-[11px] text-white/35">
-                Each player defends their pick before judging
+                Each player gets a separate 30-second spotlight
               </div>
             </div>
           </button>

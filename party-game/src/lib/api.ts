@@ -1,4 +1,5 @@
-import type { AiVerdict, SongPick } from '../types'
+import type { SongPick } from '../types'
+import { isAiVerdict, type AiVerdict } from '../judgeTypes'
 
 export interface SongResult {
   videoId: string
@@ -45,12 +46,8 @@ export async function judgeWithAi(payload: JudgeRequest): Promise<AiVerdict> {
   if (!res.ok) {
     throw new Error(data?.error || 'AI judge is unavailable')
   }
-  const validScore = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
-  if (!data || !validScore(data.song1Score) || !validScore(data.song2Score) ||
-      !['song1','song2','tie'].includes(data.winner) || typeof data.reason !== 'string') {
-    throw new Error('Invalid judging response')
-  }
-  return data as AiVerdict
+  if (!isAiVerdict(data)) throw new Error('Invalid judging response')
+  return data
   } finally { clearTimeout(timer) }
 }
 

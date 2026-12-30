@@ -107,6 +107,12 @@ export default function WinnerScreen({
               : 'Takes the round.'}
         </p>
 
+        {state.judgeMode==='ai' && state.reveal.verdict && <div className="rounded-xl bg-white/[0.05] border border-white/10 p-4 mb-5 text-left">
+          <p className="text-xs tracking-widest uppercase text-lime-300 font-bold mb-2">AI recommendation</p>
+          <p className="text-sm text-white/70 leading-relaxed">{state.reveal.verdict.reason}</p>
+          {((state.reveal.verdict.winner==='song1'?'p1':state.reveal.verdict.winner==='song2'?'p2':'tie')!==roundWinner) && <p className="text-xs text-amber-300 mt-2">The host chose a different final result.</p>}
+          <button onClick={()=>onJump('reveal')} className="mt-3 text-sm font-semibold text-lime-200 underline">Review weighted verdict →</button>
+        </div>}
         <div className="grid grid-cols-2 gap-3 mb-6">
           <ScoreCard
             name={player1.name}

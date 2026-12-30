@@ -12,13 +12,29 @@ def upstream_result(data):
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(data)))])
 
 
+def judgment(points=(90, 80, 70, 60, 50), year=None, check="not-applicable"):
+    return {
+        "criteria": {key: {"points": point, "reason": f"Synthetic {key} rationale."}
+                     for key, point in zip(api.RUBRIC, points)},
+        "estimatedReleaseYear": year,
+        "factualCategoryCheck": check,
+        "factualCategoryReason": "Synthetic factual check.",
+        "uncertainty": "Model estimate only; no audio analysis.",
+    }
+
+
+def detailed_result(a=None, b=None):
+    # Any model-supplied totals/winner must be disregarded.
+    return {"song1": a if a is not None else judgment(),
+            "song2": b if b is not None else judgment((70, 65, 60, 55, 50)),
+            "song1Score": 0, "song2Score": 100, "winner": "song2"}
+
+
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.client = api.app.test_client()
         self.ai = Mock()
-        self.ai.chat.completions.create.return_value = upstream_result({
-            "song1Score": 90, "song2Score": 72, "winner": "song1", "reason": "Better category fit.",
-        })
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result())
         self.search = Mock()
         self.search.search.return_value = [{
             "videoId": "testVideo01",
@@ -75,7 +91,14 @@ class ApiTests(unittest.TestCase):
     def test_valid_judge_preserves_contract(self):
         result = self.client.post("/api/ai-judge", json=self.payload)
         self.assertEqual(result.status_code, 200)
-        self.assertEqual(result.json, {"song1Score": 90, "song2Score": 72, "winner": "song1", "reason": "Better category fit."})
+        self.assertEqual(result.json["song1Score"], 77.5)
+        self.assertEqual(result.json["song2Score"], 63.8)
+        self.assertEqual(result.json["winner"], "song1")
+        self.assertEqual(result.json["rubricVersion"], "weighted-v2")
+        self.assertEqual(result.json["breakdown"]["song1"]["criteria"]["categoryRelevance"]["points"], 90)
+        self.assertIn("Song B's strongest criterion", result.json["opponentStrength"])
+        self.assertIn("Synthetic categoryRelevance rationale.", result.json["reason"])
+        self.assertEqual(result.json["breakdown"]["song1"]["yearSource"], "unknown")
         params = self.ai.chat.completions.create.call_args.kwargs
         self.assertIn("untrusted game data", params["messages"][0]["content"])
         self.assertIn('"song1": "Pick A"', params["messages"][1]["content"])
@@ -107,21 +130,83 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("Access-Control-Allow-Origin", result.headers)
         self.ai.chat.completions.create.assert_not_called()
 
-    def test_invalid_winner_falls_back_to_score_and_tie_rule(self):
-        self.ai.chat.completions.create.return_value = upstream_result({
-            "song1Score": 81, "song2Score": 79, "winner": "bad value", "reason": "",
-        })
+    def test_tie_threshold_and_model_totals_ignored(self):
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(
+            judgment((81, 81, 81, 81, 81)), judgment((79, 79, 79, 79, 79))))
         result = self.client.post("/api/ai-judge", json=self.payload)
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json["winner"], "tie")
+        self.assertEqual(result.json["song1Score"], 81)
+        self.assertEqual(result.json["song2Score"], 79)
+        self.assertIn("Song A's strongest criterion", result.json["opponentStrength"])
+        self.assertIn("Song B's strongest criterion", result.json["opponentStrength"])
+
+    def test_rounding_weighted_total(self):
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(
+            judgment((0, 1, 0, 0, 0)), judgment((0, 0, 0, 0, 0))))
+        result = self.client.post("/api/ai-judge", json=self.payload)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["song1Score"], 0.3)  # 0.25 rounded half-up
+
+    def test_known_out_of_range_is_ineligible_even_with_model_preference(self):
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(
+            judgment((100, 100, 100, 100, 100), year=1992), judgment((2, 2, 2, 2, 2))))
+        result = self.client.post("/api/ai-judge", json={**self.payload, "yearFrom": 1990, "yearTo": 1999,
+            "song1Year": 2001, "song2Year": 1995})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["winner"], "song2")
+        self.assertEqual(result.json["song1Score"], 0)
+        first = result.json["breakdown"]["song1"]
+        self.assertEqual(first["eligibility"], "ineligible")
+        self.assertEqual(first["releaseYear"], 2001)
+        self.assertEqual(first["yearSource"], "provided")
+        self.assertIn("outside", first["eligibilityReason"])
+
+    def test_both_out_of_range_tie_and_missing_pick_zero(self):
+        result = self.client.post("/api/ai-judge", json={**self.payload, "yearFrom": 1990, "yearTo": 1999,
+            "song1Year": 2001, "song2Year": 2005})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["winner"], "tie")
+        self.assertEqual(result.json["song1Score"], 0)
+        self.assertEqual(result.json["song2Score"], 0)
+        result = self.client.post("/api/ai-judge", json={**self.payload, "song1": "(no pick)"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["winner"], "song2")
+        self.assertEqual(result.json["song1Score"], 0)
+
+    def test_unknown_year_is_provisional_even_when_estimated(self):
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(judgment(year=2002)))
+        result = self.client.post("/api/ai-judge", json={**self.payload, "yearFrom": 1990, "yearTo": 1999,
+            "song2Year": 1992})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["breakdown"]["song1"]["eligibility"], "uncertain")
+        self.assertEqual(result.json["breakdown"]["song1"]["yearSource"], "estimate")
+        self.assertIn("unverified", result.json["reason"])
+
+    def test_clear_factual_category_mismatch_ineligible_unknown_provisional(self):
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(
+            judgment(check="mismatch"), judgment(check="uncertain")))
+        result = self.client.post("/api/ai-judge", json={**self.payload, "promptKind": "genre", "promptText": "Group Songs"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["winner"], "song2")
+        self.assertEqual(result.json["song1Score"], 0)
+        self.assertIn("not independently verified", result.json["breakdown"]["song1"]["eligibilityReason"])
+        self.assertEqual(result.json["breakdown"]["song2"]["eligibility"], "uncertain")
 
     def test_invalid_model_scores_rejected_and_errors_do_not_leak(self):
         for score in (101, -1, True, "90", 90.5, float("nan"), float("inf")):
-            self.ai.chat.completions.create.return_value = upstream_result({
-                "song1Score": score, "song2Score": 72, "winner": "song1",
-            })
+            self.ai.chat.completions.create.return_value = upstream_result(detailed_result(
+                judgment((score, 80, 70, 60, 50))))
             result = self.client.post("/api/ai-judge", json=self.payload)
             self.assertEqual(result.status_code, 502)
+        missing = judgment()
+        del missing["criteria"]["creativity"]
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(missing))
+        self.assertEqual(self.client.post("/api/ai-judge", json=self.payload).status_code, 502)
+        malformed = judgment()
+        malformed["criteria"]["creativity"]["reason"] = ""
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(malformed))
+        self.assertEqual(self.client.post("/api/ai-judge", json=self.payload).status_code, 502)
         self.ai.chat.completions.create.side_effect = RuntimeError("PRIVATE_UPSTREAM_VALUE")
         result = self.client.post("/api/ai-judge", json=self.payload)
         self.assertEqual(result.status_code, 502)
