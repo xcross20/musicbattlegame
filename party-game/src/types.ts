@@ -42,5 +42,5 @@ export interface AiVerdict {
 }
 
 export const PICK_SECONDS = 30
-export const DEFEND_SECONDS = 15
-export const TIME_OUT_BONUS = 15
+export const DEFEND_SECONDS = 30
+export const TIME_OUT_BONUS = 30
