@@ -62,6 +62,20 @@ class ClassificationTests(unittest.TestCase):
         ])
         self.assertEqual([r["videoId"] for r in ranks], ["testVideo03", "testVideo02", "testVideo01"])
 
+    def test_artist_punctuation_and_credit_rank_original_above_medley_and_tribute(self):
+        rows = [
+            {"title": "September, Set The Scene", "artist": "Earth Wind and Fire cover tribute", "videoId": "testVideo01"},
+            {"title": "September", "artist": "Earth, Wind & Fire", "videoId": "testVideo02"},
+            {"title": "Earth Wind and Fire: September", "artist": "A concert upload", "videoId": "testVideo03"},
+            {"title": "Earth Wind and Fire - September", "artist": "Some channel", "videoId": "testVideo04"},
+        ]
+        rows = [{**r, "embeddability":"eligible", "durationSeconds": 215} for r in rows]
+        ranked = rank_candidates("September Earth Wind and Fire", rows)
+        self.assertEqual([r["videoId"] for r in ranked], ["testVideo02", "testVideo04", "testVideo03", "testVideo01"])
+        self.assertEqual(ranked[0]["matchQuality"], "close")
+        self.assertEqual(ranked[2]["matchQuality"], "variant")
+        self.assertEqual(match_quality("Cafe del Mar", {"title":"Café del Mar", "artist":""}), "close")
+
     def test_privacy_embeddability_age_live_and_region(self):
         for kwargs, expected in (
             ({}, "eligible"), ({"privacy": "unlisted"}, "eligible"),
