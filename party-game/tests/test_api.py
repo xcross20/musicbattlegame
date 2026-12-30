@@ -20,6 +20,7 @@ def judgment(points=(90, 80, 70, 60, 50), year=None, check="not-applicable"):
         "factualCategoryCheck": check,
         "factualCategoryReason": "Synthetic factual check.",
         "uncertainty": "Model estimate only; no audio analysis.",
+        "evidence": [{"type": "model-knowledge", "detail": "Synthetic contextual evidence."}, {"type": "subjective", "detail": "Synthetic musical judgment."}],
     }
 
 
@@ -97,14 +98,22 @@ class ApiTests(unittest.TestCase):
     def test_valid_judge_preserves_contract(self):
         result = self.client.post("/api/ai-judge", json=self.payload)
         self.assertEqual(result.status_code, 200)
-        self.assertEqual(result.json["song1Score"], 77.5)
-        self.assertEqual(result.json["song2Score"], 63.8)
+        self.assertEqual(result.json["song1Score"], 75.0)
+        self.assertEqual(result.json["song2Score"], 62.5)
         self.assertEqual(result.json["winner"], "song1")
-        self.assertEqual(result.json["rubricVersion"], "weighted-v2")
+        self.assertEqual(result.json["rubricVersion"], "weighted-v3")
         self.assertEqual(result.json["breakdown"]["song1"]["criteria"]["categoryRelevance"]["points"], 90)
         self.assertIn("Song B's strongest criterion", result.json["opponentStrength"])
         self.assertIn("Synthetic categoryRelevance rationale.", result.json["reason"])
         self.assertEqual(result.json["breakdown"]["song1"]["yearSource"], "unknown")
+        self.assertEqual(result.json["profile"], "general")
+        self.assertEqual(result.json["weights"], dict(zip(api.RUBRIC, (30,25,20,15,10))))
+        self.assertTrue(result.json["decisiveFactor"])
+        self.assertTrue(result.json["song1Strength"])
+        self.assertTrue(result.json["song2Strength"])
+        evidence = result.json["breakdown"]["song1"]["evidence"]
+        self.assertEqual([item["type"] for item in evidence], ["provided", "model-knowledge", "subjective"])
+        self.assertIn("not independently verified", evidence[1]["detail"])
         params = self.ai.chat.completions.create.call_args.kwargs
         self.assertIn("untrusted game data", params["messages"][0]["content"])
         self.assertIn('"song1": "Pick A"', params["messages"][1]["content"])
@@ -118,6 +127,62 @@ class ApiTests(unittest.TestCase):
         prompt = self.ai.chat.completions.create.call_args.kwargs["messages"][1]["content"]
         self.assertIn("1990–1999", prompt)
         self.assertIn("Song 1 = 1995", prompt)
+
+    def test_all_dynamic_profiles_and_weight_arithmetic(self):
+        for profile, weights in (("era", (25,40,20,10,5)), ("genre", (30,35,15,15,5)),
+                                 ("mood", (30,15,25,25,5)), ("situation", (40,15,15,20,10)),
+                                 ("unknown", (30,25,20,15,10))):
+            with self.subTest(profile=profile):
+                result = self.client.post("/api/ai-judge", json={**self.payload, "promptKind": profile})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json["profile"], profile if profile != "unknown" else "general")
+                self.assertEqual(result.json["weights"], dict(zip(api.RUBRIC, weights)))
+                self.assertEqual(result.json["song1Score"], (sum(v*w for v,w in zip((90,80,70,60,50), weights))+5)//10/10)
+                self.assertEqual(sum(result.json["weights"].values()),100)
+
+    def test_explicit_genre_profile_with_year_gate_and_subjective_mismatch_not_disqualified(self):
+        response = self.client.post("/api/ai-judge", json={**self.payload, "promptKind":"genre", "yearFrom":1990, "yearTo":1999, "song1Year":1991, "song2Year":2001})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["profile"], "genre")
+        self.assertEqual(response.json["breakdown"]["song2"]["eligibility"], "ineligible")
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(judgment(check="mismatch"), judgment()))
+        response = self.client.post("/api/ai-judge", json={**self.payload, "promptKind":"situation"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(response.json["breakdown"]["song1"]["eligibility"], "ineligible")
+        self.assertGreater(response.json["song1Score"], 0)
+
+    def test_contextual_win_quantifies_why_legacy_advantage_was_overcome(self):
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(
+            judgment((100,50,95,95,90)), judgment((45,100,80,70,60))))
+        result = self.client.post("/api/ai-judge", json={**self.payload, "promptKind":"situation"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["winner"], "song1")
+        self.assertIn("higher on legacy", result.json["reason"])
+        self.assertIn("category relevance (+22.0)", result.json["reason"])
+
+    def test_reversing_players_preserves_model_input_and_swaps_verdict(self):
+        one = self.client.post("/api/ai-judge", json={**self.payload, "player1Name": "Alice", "player2Name": "Bob"})
+        first_prompt = self.ai.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+        two = self.client.post("/api/ai-judge", json={**self.payload, "song1": "Pick B", "song2": "Pick A",
+                                                      "player1Name": "Bob", "player2Name": "Alice"})
+        second_prompt = self.ai.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+        self.assertEqual(first_prompt, second_prompt)
+        self.assertNotIn("Alice", first_prompt)
+        self.assertEqual(one.json["song1Score"], two.json["song2Score"])
+        self.assertEqual(one.json["winner"], "song1")
+        self.assertEqual(two.json["winner"], "song2")
+
+    def test_same_pick_ties_even_if_model_scores_differ(self):
+        result = self.client.post("/api/ai-judge", json={**self.payload, "song2": "Pick A"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["winner"], "tie")
+        self.assertEqual(result.json["song1Score"], result.json["song2Score"])
+
+    def test_model_cannot_claim_provided_or_verified_evidence(self):
+        bad = judgment()
+        bad["evidence"] = [{"type": "provided", "detail": "Pretend verified"}]
+        self.ai.chat.completions.create.return_value = upstream_result(detailed_result(bad))
+        self.assertEqual(self.client.post("/api/ai-judge", json=self.payload).status_code, 502)
 
     def test_invalid_judge_fields_do_not_call_upstream(self):
         for payload in ([], "string", {}, {**self.payload, "song1": []},
@@ -167,6 +232,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(first["releaseYear"], 2001)
         self.assertEqual(first["yearSource"], "provided")
         self.assertIn("outside", first["eligibilityReason"])
+        self.assertTrue(first["evidence"])
+        self.assertTrue(all(item["type"] == "provided" for item in first["evidence"]))
 
     def test_both_out_of_range_tie_and_missing_pick_zero(self):
         result = self.client.post("/api/ai-judge", json={**self.payload, "yearFrom": 1990, "yearTo": 1999,
@@ -179,6 +246,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json["winner"], "song2")
         self.assertEqual(result.json["song1Score"], 0)
+        self.assertTrue(result.json["breakdown"]["song1"]["evidence"])
 
     def test_unknown_year_is_provisional_even_when_estimated(self):
         self.ai.chat.completions.create.return_value = upstream_result(detailed_result(judgment(year=2002)))

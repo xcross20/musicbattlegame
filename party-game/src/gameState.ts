@@ -1,5 +1,6 @@
 import { categoryLibrary, isUsedPrompt } from './lib/categoryLibrary'
 import { PREVIEW_START_SECONDS } from './lib/playback'
+import { isAiVerdict, matchesJudgeProfile } from './judgeTypes'
 import type { AiVerdict, JudgeMode, CategoryMode, LifelineFlags, Phase, PlayerKey, PlayerState, Prompt, RoundWinner, SongPick, PlaybackFailure, PlaybackFailureReason } from './types'
 import { DEFEND_SECONDS, PICK_SECONDS, TIME_OUT_BONUS } from './types'
 
@@ -150,6 +151,11 @@ export function restoreGame(raw: string | null): GameState {
         const estimated = Math.max(0,progress.position-(30-progress.remaining))
         result.reveal.playback[key] = {...progress,startPosition: estimated}
       }
+    }
+    if (result.reveal.verdict != null && (!isAiVerdict(result.reveal.verdict) || !matchesJudgeProfile(result.reveal.verdict, result.prompt.kind))) {
+      // Do not invent a scorecard from damaged or mismatched saved data.
+      // Preserve the independently committed points, picks and round.
+      result.reveal = { ...result.reveal, verdict: null, judgeError: 'Saved AI verdict could not be verified. The round and any awarded scores are preserved.' }
     }
     if (result.roundWinner !== null) result.reveal = { ...result.reveal, stage: 'judge' }
     if (!canVisit(result, result.phase)) result.phase = furthest(result)

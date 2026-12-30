@@ -1,5 +1,5 @@
 import type { SongPick } from '../types'
-import { isAiVerdict, type AiVerdict } from '../judgeTypes'
+import { isAiVerdict, matchesJudgeProfile, type AiVerdict } from '../judgeTypes'
 
 export interface SongResult {
   videoId: string
@@ -114,6 +114,10 @@ export async function judgeWithAi(payload: JudgeRequest): Promise<AiVerdict> {
     throw new Error(data?.error || 'AI judge is unavailable')
   }
   if (!isAiVerdict(data)) throw new Error('Invalid judging response')
+  // A dynamic response is self-validating AND must apply the requested category.
+  // Legacy responses can still arrive during a rolling deploy or on review.
+  const requestedKind = !['era','genre','mood','situation','general'].includes(payload.promptKind) && payload.yearFrom !== undefined && payload.yearTo !== undefined ? 'era' : payload.promptKind
+  if (!matchesJudgeProfile(data,requestedKind)) throw new Error('Judge returned the wrong scoring profile')
   return data
   } finally { clearTimeout(timer) }
 }

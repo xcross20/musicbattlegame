@@ -278,7 +278,7 @@ function SongCard({
           <div className="text-[11px] text-white/45 truncate mb-2">{pick.artist}</div>
         )}
 
-        <div className="relative rounded-lg overflow-hidden bg-black/40 aspect-video">
+        {visible && (allowEmbed && (pick?.thumbnail || (pick?.videoId && allowPlayback))) ? <div className="relative rounded-lg overflow-hidden bg-black/40 aspect-video">
           {visible && pick?.videoId && playing && allowPlayback && allowEmbed ? (
             <iframe
               key={`${pick.videoId}-${embedKey}`}
@@ -312,7 +312,7 @@ function SongCard({
               )}
             </>
           )}
-        </div>
+        </div> : visible && <p className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-white/60"><span aria-hidden="true">♫</span>{!pick?.videoId ? 'No in-app video linked' : hostConfirmed ? 'External playback' : !allowEmbed ? 'Embedded playback unavailable' : 'Playback paused for defense'}</p>}
         {hostConfirmed && <p className="mt-2 text-xs text-amber-200/80">Host confirmed external preview; not game-verified.</p>}
         {visible && pick?.videoId && allowPlayback && (
           <a

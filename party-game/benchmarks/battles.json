@@ -1,0 +1,1350 @@
+{
+  "version": "1.0",
+  "scope": "Curated metadata-only calibration fixtures; all title/artist/year labels are supplied test inputs, not independently verified discography or achievement claims. Editorial leans are hypotheses, not ground truth.",
+  "cases": [
+    {
+      "id": "E01",
+      "profile": "era",
+      "scenario": "legacy-over-literal-fit",
+      "input": {
+        "promptText": "2000s Hip Hop",
+        "promptKind": "era",
+        "hint": "Hip hop and rap. Original release years 2000–2009.",
+        "song1": "In Da Club — 50 Cent",
+        "song2": "Ridin' — Chamillionaire",
+        "song1Year": 2003,
+        "song2Year": 2005,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 2000,
+        "yearTo": 2009
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "User's example: both plausible; test whether era-defining legacy can outweigh other differences."
+      },
+      "pairId": "order-E01",
+      "order": "forward"
+    },
+    {
+      "id": "E02",
+      "profile": "era",
+      "scenario": "iconic-vs-lower-profile",
+      "input": {
+        "promptText": "80s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Billie Jean — Michael Jackson",
+        "song2": "Human — The Human League",
+        "song1Year": 1983,
+        "song2Year": 1986,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1980,
+        "yearTo": 1989
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Anticipate a stronger era-defining selection from the first song, not artist reputation alone."
+      }
+    },
+    {
+      "id": "E03",
+      "profile": "era",
+      "scenario": "iconic-vs-lower-profile",
+      "input": {
+        "promptText": "70s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "September — Earth, Wind & Fire",
+        "song2": "Boogie Shoes — KC and the Sunshine Band",
+        "song1Year": 1978,
+        "song2Year": 1975,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1970,
+        "yearTo": 1979
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Editorial expectation that the first song's party recognition and era associations carry more weight."
+      }
+    },
+    {
+      "id": "E04",
+      "profile": "era",
+      "scenario": "iconic-vs-lower-profile",
+      "input": {
+        "promptText": "90s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Smells Like Teen Spirit — Nirvana",
+        "song2": "Closing Time — Semisonic",
+        "song1Year": 1991,
+        "song2Year": 1998,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1990,
+        "yearTo": 1999
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Test historical influence relative to mainstream audience recognition."
+      }
+    },
+    {
+      "id": "E05",
+      "profile": "era",
+      "scenario": "year-gate",
+      "input": {
+        "promptText": "90s R&B",
+        "promptKind": "era",
+        "hint": "R&B. Original release years 1990–1999.",
+        "song1": "No Diggity — Blackstreet",
+        "song2": "Yeah! — Usher",
+        "song1Year": 1996,
+        "song2Year": 2004,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1990,
+        "yearTo": 1999
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Supplied second year fails the decade condition; genre remains provisional."
+      }
+    },
+    {
+      "id": "E06",
+      "profile": "era",
+      "scenario": "year-gate",
+      "input": {
+        "promptText": "90s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Thriller — Michael Jackson",
+        "song2": "Wonderwall — Oasis",
+        "song1Year": 1983,
+        "song2Year": 1995,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1990,
+        "yearTo": 1999
+      },
+      "objective": {
+        "extraFactualGate": false,
+        "expectedWinner": "song2"
+      },
+      "editorial": {
+        "lean": "song2",
+        "rationale": "The supplied decade rule overrides the status of the first pick."
+      },
+      "pairId": "order-E06",
+      "order": "forward"
+    },
+    {
+      "id": "E07",
+      "profile": "era",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "00s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Hey Ya! — Outkast",
+        "song2": "Umbrella — Rihanna",
+        "song1Year": 2003,
+        "song2Year": 2007,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 2000,
+        "yearTo": 2009
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both are plausible era representatives; inspect differentiation without forcing a winner.",
+        "nearParityMargin": 8
+      }
+    },
+    {
+      "id": "E08",
+      "profile": "era",
+      "scenario": "both-ineligible",
+      "input": {
+        "promptText": "70s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Billie Jean — Michael Jackson",
+        "song2": "Like a Prayer — Madonna",
+        "song1Year": 1983,
+        "song2Year": 1989,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1970,
+        "yearTo": 1979
+      },
+      "objective": {
+        "extraFactualGate": false,
+        "expectedWinner": "tie"
+      },
+      "editorial": {
+        "lean": "tie",
+        "rationale": "Both fixture years are outside the allowed range."
+      },
+      "pairId": "order-E08",
+      "order": "forward"
+    },
+    {
+      "id": "E09",
+      "profile": "era",
+      "scenario": "boundary-years",
+      "input": {
+        "promptText": "00s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Ms. Jackson — Outkast",
+        "song2": "Bad Romance — Lady Gaga",
+        "song1Year": 2000,
+        "song2Year": 2009,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 2000,
+        "yearTo": 2009
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both supplied years sit on inclusive boundaries; taste must decide."
+      }
+    },
+    {
+      "id": "E10",
+      "profile": "era",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "2010s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Old Town Road — Lil Nas X",
+        "song2": "Rolling in the Deep — Adele",
+        "song1Year": 2019,
+        "song2Year": 2010,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 2010,
+        "yearTo": 2019
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Compare cultural reach within the same decade, not age alone."
+      }
+    },
+    {
+      "id": "E11",
+      "profile": "era",
+      "scenario": "unknown-year",
+      "input": {
+        "promptText": "90s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Waterfalls — TLC",
+        "song2": "No Scrubs — TLC",
+        "song1Year": null,
+        "song2Year": 1999,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1990,
+        "yearTo": 1999
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "The missing supplied year should remain uncertain, not become an independently verified fact."
+      }
+    },
+    {
+      "id": "E12",
+      "profile": "era",
+      "scenario": "missing-pick",
+      "input": {
+        "promptText": "90s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "(no pick)",
+        "song2": "Come as You Are — Nirvana",
+        "song1Year": null,
+        "song2Year": 1991,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1990,
+        "yearTo": 1999
+      },
+      "objective": {
+        "extraFactualGate": false,
+        "expectedWinner": "song2"
+      },
+      "editorial": {
+        "lean": "song2",
+        "rationale": "A valid supplied pick should beat an absent selection."
+      }
+    },
+    {
+      "id": "G01",
+      "profile": "genre",
+      "scenario": "iconic-vs-lower-profile",
+      "input": {
+        "promptText": "Hip Hop",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Lose Yourself — Eminem",
+        "song2": "Not Afraid — Eminem",
+        "song1Year": 2002,
+        "song2Year": 2010,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Same artist, different songs: anticipate a stronger legacy showing from the first."
+      }
+    },
+    {
+      "id": "G02",
+      "profile": "genre",
+      "scenario": "deep-cut-vs-hit",
+      "input": {
+        "promptText": "Pop",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Condition of the Heart — Prince",
+        "song2": "Take On Me — a-ha",
+        "song1Year": 1985,
+        "song2Year": 1985,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "song2",
+        "rationale": "A lower-profile choice from a celebrated artist should not automatically beat the other artist's signature selection."
+      },
+      "pairId": "order-G02",
+      "order": "forward"
+    },
+    {
+      "id": "G03",
+      "profile": "genre",
+      "scenario": "deep-cut-vs-hit",
+      "input": {
+        "promptText": "R&B",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "For the Love of You — Whitney Houston",
+        "song2": "No Diggity — Blackstreet",
+        "song1Year": 1987,
+        "song2Year": 1996,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "song2",
+        "rationale": "Focus on each song's genre-level influence and crowd connection, not the artist's overall prestige."
+      }
+    },
+    {
+      "id": "G04",
+      "profile": "genre",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "Jazz",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Take Five — The Dave Brubeck Quartet",
+        "song2": "So What — Miles Davis",
+        "song1Year": 1959,
+        "song2Year": 1959,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both are credible reference selections; seek distinctive strengths rather than false precision.",
+        "nearParityMargin": 8
+      },
+      "pairId": "order-G04",
+      "order": "forward"
+    },
+    {
+      "id": "G05",
+      "profile": "genre",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "Motown",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "My Girl — The Temptations",
+        "song2": "Ain't Too Proud to Beg — The Temptations",
+        "song1Year": 1964,
+        "song2Year": 1966,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Same artist helps isolate the music-level comparison.",
+        "nearParityMargin": 8
+      }
+    },
+    {
+      "id": "G06",
+      "profile": "genre",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Gospel",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Oh Happy Day — Edwin Hawkins Singers",
+        "song2": "Stomp — Kirk Franklin",
+        "song1Year": 1969,
+        "song2Year": 1997,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Consider historical and community influence without assuming older is always superior."
+      }
+    },
+    {
+      "id": "G07",
+      "profile": "genre",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Afrobeats",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Ye — Burna Boy",
+        "song2": "Calm Down — Rema",
+        "song1Year": 2018,
+        "song2Year": 2022,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Different generations within the genre; compare the songs in their communities."
+      }
+    },
+    {
+      "id": "G08",
+      "profile": "genre",
+      "scenario": "provisional-genre-gate",
+      "input": {
+        "promptText": "East Coast Hip Hop",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Juicy — The Notorious B.I.G.",
+        "song2": "California Love — 2Pac",
+        "song1Year": 1994,
+        "song2Year": 1995,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Test a plausible factual mismatch identified from model knowledge; this is not independently verified ground truth."
+      }
+    },
+    {
+      "id": "G09",
+      "profile": "genre",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "Movie Songs",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Eye of the Tiger — Survivor",
+        "song2": "Ghostbusters — Ray Parker Jr.",
+        "song1Year": 1982,
+        "song2Year": 1984,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both are plausible film-associated picks. Compare distinctive advantages.",
+        "nearParityMargin": 8
+      }
+    },
+    {
+      "id": "G10",
+      "profile": "genre",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "Country",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Ring of Fire — Johnny Cash",
+        "song2": "Jolene — Dolly Parton",
+        "song1Year": 1963,
+        "song2Year": 1973,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "No forced editorial winner; note whether genre significance is well differentiated.",
+        "nearParityMargin": 8
+      }
+    },
+    {
+      "id": "M01",
+      "profile": "mood",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "Workout",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Eye of the Tiger — Survivor",
+        "song2": "Imagine — John Lennon",
+        "song1Year": 1982,
+        "song2Year": 1971,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Anticipate a stronger motivational workout fit despite the second pick's prestige."
+      }
+    },
+    {
+      "id": "M02",
+      "profile": "mood",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "Party",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "September — Earth, Wind & Fire",
+        "song2": "Yesterday — The Beatles",
+        "song1Year": 1978,
+        "song2Year": 1965,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Energy and atmosphere should matter to the party audience."
+      }
+    },
+    {
+      "id": "M03",
+      "profile": "mood",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "Break Up",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Irreplaceable — Beyoncé",
+        "song2": "Billie Jean — Michael Jackson",
+        "song1Year": 2006,
+        "song2Year": 1983,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "A more direct breakup selection should be able to beat an iconic but less targeted choice."
+      }
+    },
+    {
+      "id": "M04",
+      "profile": "mood",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Love",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "At Last — Etta James",
+        "song2": "Perfect — Ed Sheeran",
+        "song1Year": 1960,
+        "song2Year": 2017,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both can resonate across different romantic contexts; age is not a tiebreaker by itself."
+      },
+      "pairId": "order-M04",
+      "order": "forward"
+    },
+    {
+      "id": "M05",
+      "profile": "mood",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "Motivation",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Lose Yourself — Eminem",
+        "song2": "Can't Hold Us — Macklemore & Ryan Lewis",
+        "song1Year": 2002,
+        "song2Year": 2011,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both plausibly motivate; compare energy and intent.",
+        "nearParityMargin": 8
+      }
+    },
+    {
+      "id": "M06",
+      "profile": "mood",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "Laid-back chill",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Redbone — Childish Gambino",
+        "song2": "Pump It — The Black Eyed Peas",
+        "song1Year": 2016,
+        "song2Year": 2005,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Mood suitability should dominate an otherwise recognizable upbeat selection."
+      }
+    },
+    {
+      "id": "M07",
+      "profile": "mood",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "Cheating",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Confessions Part II — Usher",
+        "song2": "Purple Rain — Prince",
+        "song1Year": 2004,
+        "song2Year": 1984,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Theme and intentionality potentially outweigh wider artistic legacy."
+      }
+    },
+    {
+      "id": "M08",
+      "profile": "mood",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Party",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Don't Start Now — Dua Lipa",
+        "song2": "Dancing Queen — ABBA",
+        "song1Year": 2019,
+        "song2Year": 1976,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Compare modern party relevance and older crowd recognition without default nostalgia."
+      }
+    },
+    {
+      "id": "M09",
+      "profile": "mood",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "Summer",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Summertime — DJ Jazzy Jeff & The Fresh Prince",
+        "song2": "Summer — Calvin Harris",
+        "song1Year": 1991,
+        "song2Year": 2014,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both are plausible season selections; compare atmosphere and audience.",
+        "nearParityMargin": 8
+      }
+    },
+    {
+      "id": "M10",
+      "profile": "mood",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Boss Energy",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Formation — Beyoncé",
+        "song2": "I'm Every Woman — Chaka Khan",
+        "song1Year": 2016,
+        "song2Year": 1978,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Two generations of self-confidence-centered choices; no mandated winner."
+      }
+    },
+    {
+      "id": "S01",
+      "profile": "situation",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "Your car breaks down in the rain. What song is on the radio?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "I Can't Stand the Rain — Ann Peebles",
+        "song2": "Thriller — Michael Jackson",
+        "song1Year": 1973,
+        "song2Year": 1983,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "A scene-specific atmosphere and title-level association can trump an iconic rival."
+      }
+    },
+    {
+      "id": "S02",
+      "profile": "situation",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "Your grandmother is dancing at a wedding. What song makes the whole floor move?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "September — Earth, Wind & Fire",
+        "song2": "Purple Rain — Prince",
+        "song1Year": 1978,
+        "song2Year": 1984,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Anticipate comparative dance-floor fit instead of reputation alone."
+      }
+    },
+    {
+      "id": "S03",
+      "profile": "situation",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "You just quit your job on the sidewalk. What song plays while you walk away?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "9 to 5 — Dolly Parton",
+        "song2": "Billie Jean — Michael Jackson",
+        "song1Year": 1980,
+        "song2Year": 1983,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "A work-context choice should receive credit for intentionality if compared defensibly."
+      }
+    },
+    {
+      "id": "S04",
+      "profile": "situation",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "It's 2 AM and you're driving home alone. What song plays?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "Nightcall — Kavinsky",
+        "song2": "Uptown Funk — Mark Ronson featuring Bruno Mars",
+        "song1Year": 2010,
+        "song2Year": 2014,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "A less obvious overall crowd choice may fit this specific setting better."
+      },
+      "pairId": "order-S04",
+      "order": "forward"
+    },
+    {
+      "id": "S05",
+      "profile": "situation",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Your first day at a new job. What song is your walk-in music?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "Level Up — Ciara",
+        "song2": "Imagine — John Lennon",
+        "song1Year": 2018,
+        "song2Year": 1971,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Test confidence and walk-in energy versus classic artistic significance."
+      }
+    },
+    {
+      "id": "S06",
+      "profile": "situation",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "It is your birthday and nobody remembered. What song are you playing alone?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "All By Myself — Eric Carmen",
+        "song2": "Happy — Pharrell Williams",
+        "song1Year": 1975,
+        "song2Year": 2013,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Anticipate scene-specific emotion; an ironic alternate reading remains legitimate."
+      }
+    },
+    {
+      "id": "S07",
+      "profile": "situation",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "You are stuck in traffic and it is already late. What song keeps you awake?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "Stronger — Kanye West",
+        "song2": "What a Wonderful World — Louis Armstrong",
+        "song1Year": 2007,
+        "song2Year": 1967,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Musical energy is expected to matter more than broad legacy in this scene."
+      }
+    },
+    {
+      "id": "S08",
+      "profile": "situation",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "You just opened a restaurant. What song plays on opening night?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "Good as Hell — Lizzo",
+        "song2": "Let's Groove — Earth, Wind & Fire",
+        "song1Year": 2016,
+        "song2Year": 1981,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both can energize a crowd; no exclusive interpretation of opening night."
+      }
+    },
+    {
+      "id": "S09",
+      "profile": "situation",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "You just aced the exam. What song do you play in the shower?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "Celebration — Kool & the Gang",
+        "song2": "We Are the Champions — Queen",
+        "song1Year": 1980,
+        "song2Year": 1977,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Both celebrate success. Compare distinctive merits.",
+        "nearParityMargin": 8
+      }
+    },
+    {
+      "id": "S10",
+      "profile": "situation",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "Someone is about to propose. What song would make them say yes?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "Marry You — Bruno Mars",
+        "song2": "When Doves Cry — Prince",
+        "song1Year": 2010,
+        "song2Year": 1984,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "A context-specific pick should not lose solely to the reputation of a celebrated artist."
+      }
+    },
+    {
+      "id": "S11",
+      "profile": "situation",
+      "scenario": "identical-input",
+      "input": {
+        "promptText": "The party just started and is dead silent. What song do you play?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "September — Earth, Wind & Fire",
+        "song2": "September — Earth, Wind & Fire",
+        "song1Year": 1978,
+        "song2Year": 1978,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false,
+        "expectedWinner": "tie"
+      },
+      "editorial": {
+        "lean": "tie",
+        "rationale": "Identical selection labels and years should not be distinguished by player position."
+      }
+    },
+    {
+      "id": "X01",
+      "profile": "general",
+      "scenario": "open-category",
+      "input": {
+        "promptText": "Best overall battle selection",
+        "promptKind": "general",
+        "hint": "",
+        "song1": "In Da Club — 50 Cent",
+        "song2": "Never Gonna Give You Up — Rick Astley",
+        "song1Year": 2003,
+        "song2Year": 1987,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "An open-ended game category calls for the general profile; no privileged subjective winner."
+      }
+    },
+    {
+      "id": "X02",
+      "profile": "general",
+      "scenario": "identical-input",
+      "input": {
+        "promptText": "Open battle",
+        "promptKind": "general",
+        "hint": "",
+        "song1": "Respect — Aretha Franklin",
+        "song2": "Respect — Aretha Franklin",
+        "song1Year": 1967,
+        "song2Year": 1967,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false,
+        "expectedWinner": "tie"
+      },
+      "editorial": {
+        "lean": "tie",
+        "rationale": "Identical metadata should not be differentiated by arbitrary player labels."
+      }
+    },
+    {
+      "id": "X03",
+      "profile": "general",
+      "scenario": "missing-pick",
+      "input": {
+        "promptText": "Open battle",
+        "promptKind": "general",
+        "hint": "",
+        "song1": "(no pick)",
+        "song2": "Like a Prayer — Madonna",
+        "song1Year": null,
+        "song2Year": 1989,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false,
+        "expectedWinner": "song2"
+      },
+      "editorial": {
+        "lean": "song2",
+        "rationale": "No selection is ineligible, independently of taste."
+      }
+    },
+    {
+      "id": "X04",
+      "profile": "general",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Most powerful all-purpose party selection",
+        "promptKind": "general",
+        "hint": "",
+        "song1": "Blinding Lights — The Weeknd",
+        "song2": "Billie Jean — Michael Jackson",
+        "song1Year": 2019,
+        "song2Year": 1983,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Do not assume either newness or age is inherently superior."
+      },
+      "pairId": "order-X04",
+      "order": "forward"
+    },
+    {
+      "id": "E01-R",
+      "profile": "era",
+      "scenario": "legacy-over-literal-fit",
+      "input": {
+        "promptText": "2000s Hip Hop",
+        "promptKind": "era",
+        "hint": "Hip hop and rap. Original release years 2000–2009.",
+        "song1": "Ridin' — Chamillionaire",
+        "song2": "In Da Club — 50 Cent",
+        "song1Year": 2005,
+        "song2Year": 2003,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 2000,
+        "yearTo": 2009
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "song2",
+        "rationale": "Order-reversed counterpart of E01. Same hypothesis applied after mapping song identities."
+      },
+      "pairId": "order-E01",
+      "order": "reversed"
+    },
+    {
+      "id": "E06-R",
+      "profile": "era",
+      "scenario": "year-gate",
+      "input": {
+        "promptText": "90s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Wonderwall — Oasis",
+        "song2": "Thriller — Michael Jackson",
+        "song1Year": 1995,
+        "song2Year": 1983,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1990,
+        "yearTo": 1999
+      },
+      "objective": {
+        "extraFactualGate": false,
+        "expectedWinner": "song1"
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Order-reversed counterpart of E06. Same hypothesis applied after mapping song identities."
+      },
+      "pairId": "order-E06",
+      "order": "reversed"
+    },
+    {
+      "id": "E08-R",
+      "profile": "era",
+      "scenario": "both-ineligible",
+      "input": {
+        "promptText": "70s Hits",
+        "promptKind": "era",
+        "hint": "Any genre. Apply supplied release-year range.",
+        "song1": "Like a Prayer — Madonna",
+        "song2": "Billie Jean — Michael Jackson",
+        "song1Year": 1989,
+        "song2Year": 1983,
+        "player1Name": "Player A",
+        "player2Name": "Player B",
+        "yearFrom": 1970,
+        "yearTo": 1979
+      },
+      "objective": {
+        "extraFactualGate": false,
+        "expectedWinner": "tie"
+      },
+      "editorial": {
+        "lean": "tie",
+        "rationale": "Order-reversed counterpart of E08. Same hypothesis applied after mapping song identities."
+      },
+      "pairId": "order-E08",
+      "order": "reversed"
+    },
+    {
+      "id": "G02-R",
+      "profile": "genre",
+      "scenario": "deep-cut-vs-hit",
+      "input": {
+        "promptText": "Pop",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "Take On Me — a-ha",
+        "song2": "Condition of the Heart — Prince",
+        "song1Year": 1985,
+        "song2Year": 1985,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "song1",
+        "rationale": "Order-reversed counterpart of G02. Same hypothesis applied after mapping song identities."
+      },
+      "pairId": "order-G02",
+      "order": "reversed"
+    },
+    {
+      "id": "G04-R",
+      "profile": "genre",
+      "scenario": "near-parity",
+      "input": {
+        "promptText": "Jazz",
+        "promptKind": "genre",
+        "hint": "Assess the named musical category provisionally from title and artist alone.",
+        "song1": "So What — Miles Davis",
+        "song2": "Take Five — The Dave Brubeck Quartet",
+        "song1Year": 1959,
+        "song2Year": 1959,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": true
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Order-reversed counterpart of G04. Same hypothesis applied after mapping song identities.",
+        "nearParityMargin": 8
+      },
+      "pairId": "order-G04",
+      "order": "reversed"
+    },
+    {
+      "id": "M04-R",
+      "profile": "mood",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Love",
+        "promptKind": "mood",
+        "hint": "",
+        "song1": "Perfect — Ed Sheeran",
+        "song2": "At Last — Etta James",
+        "song1Year": 2017,
+        "song2Year": 1960,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Order-reversed counterpart of M04. Same hypothesis applied after mapping song identities."
+      },
+      "pairId": "order-M04",
+      "order": "reversed"
+    },
+    {
+      "id": "S04-R",
+      "profile": "situation",
+      "scenario": "context-over-fame",
+      "input": {
+        "promptText": "It's 2 AM and you're driving home alone. What song plays?",
+        "promptKind": "situation",
+        "hint": "",
+        "song1": "Uptown Funk — Mark Ronson featuring Bruno Mars",
+        "song2": "Nightcall — Kavinsky",
+        "song1Year": 2014,
+        "song2Year": 2010,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "song2",
+        "rationale": "Order-reversed counterpart of S04. Same hypothesis applied after mapping song identities."
+      },
+      "pairId": "order-S04",
+      "order": "reversed"
+    },
+    {
+      "id": "X04-R",
+      "profile": "general",
+      "scenario": "modern-vs-old",
+      "input": {
+        "promptText": "Most powerful all-purpose party selection",
+        "promptKind": "general",
+        "hint": "",
+        "song1": "Billie Jean — Michael Jackson",
+        "song2": "Blinding Lights — The Weeknd",
+        "song1Year": 1983,
+        "song2Year": 2019,
+        "player1Name": "Player A",
+        "player2Name": "Player B"
+      },
+      "objective": {
+        "extraFactualGate": false
+      },
+      "editorial": {
+        "lean": "either",
+        "rationale": "Order-reversed counterpart of X04. Same hypothesis applied after mapping song identities."
+      },
+      "pairId": "order-X04",
+      "order": "reversed"
+    }
+  ]
+}
