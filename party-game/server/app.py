@@ -190,8 +190,12 @@ def playback_sources():
         return jsonify([])
     if len(title) > 240 or len(artist) > 240 or len(title) + len(artist) + 1 > 480:
         return jsonify({"error": "Recording identity is too long."}), 400
-    region_arg = request.args.get("region")
-    region = region_arg.strip().upper() if region_arg is not None else None
+    # Match the same configured catalog region as normal song discovery. This
+    # is not a geolocation assertion: the visible iframe still enforces the
+    # viewer's actual regional and rights-holder restrictions. Explicit
+    # "unknown" keeps a conservative worldwide-only metadata screen.
+    region_arg = request.args.get("region", YOUTUBE_REGION).strip().upper()
+    region = None if region_arg == "UNKNOWN" else region_arg
     if region is not None and not valid_region(region):
         return jsonify({"error": "Region must be a two-letter country code."}), 400
     exclude_raw = request.args.get("exclude", "")
@@ -208,7 +212,7 @@ def playback_sources():
         screened = [row for row in youtube_screening.screen(canonical, region)
                     if row.get("embeddability") == "eligible" and row.get("durationSeconds", 0) >= 30]
         # Prefer catalog album audio over other song or video uploads. Unknown
-        # metadata and regional restrictions never become automatic candidates.
+        # metadata and restrictions in the chosen catalog region are excluded.
         screened.sort(key=lambda row: ({"album-audio": 0, "catalog-song": 1, "catalog-video": 2}.get(row.get("sourceKind"), 3),
                                        row["durationSeconds"] < 120))
         return jsonify([{**row, "matchQuality": "close"} for row in screened[:5]])
