@@ -1,10 +1,26 @@
 import { categoryLibrary, isUsedPrompt } from './lib/categoryLibrary'
 import { PREVIEW_START_SECONDS } from './lib/playback'
-import type { AiVerdict, JudgeMode, LifelineFlags, Phase, PlayerKey, PlayerState, Prompt, RoundWinner, SongPick } from './types'
+import type { AiVerdict, JudgeMode, LifelineFlags, Phase, PlayerKey, PlayerState, Prompt, RoundWinner, SongPick, PlaybackFailure, PlaybackFailureReason } from './types'
 import { DEFEND_SECONDS, PICK_SECONDS, TIME_OUT_BONUS } from './types'
 
 export interface Draft { query: string; selected: SongPick | null }
-export interface SoloProgress { remaining: number; position: number; startPosition: number; skipped: boolean }
+export interface SoloProgress {
+  remaining: number
+  position: number
+  startPosition: number
+  skipped: boolean
+  // Playback recovery is distinct from the locked song identity and AI verdict.
+  videoId?: string
+  thumbnail?: string
+  embeddability?: 'eligible' | 'unknown'
+  durationSeconds?: number
+  failure: PlaybackFailure | null
+  failedVideoIds: string[]
+  attempt: number
+  mode: 'embed' | 'external'
+  manualDeadline: number | null
+  manualConfirmed: boolean
+}
 export interface RevealProgress {
   stage: 'reveal' | 'matchup' | 'defend' | 'judge'
   solo: PlayerKey
@@ -54,7 +70,10 @@ export const STORAGE_KEY = 'song-battle-v2'
 const blank = (): Draft => ({ query: '', selected: null })
 export const firstReveal = (round: number): PlayerKey => round % 2 === 1 ? 'p1' : 'p2'
 export const other = (key: PlayerKey): PlayerKey => key === 'p1' ? 'p2' : 'p1'
-const solo = (): SoloProgress => ({ remaining: 30, position: PREVIEW_START_SECONDS, startPosition: PREVIEW_START_SECONDS, skipped: false })
+const solo = (): SoloProgress => ({
+  remaining: 30, position: PREVIEW_START_SECONDS, startPosition: PREVIEW_START_SECONDS, skipped: false,
+  failure: null, failedVideoIds: [], attempt: 0, mode: 'embed', manualDeadline: null, manualConfirmed: false
+})
 const newReveal = (round: number): RevealProgress => ({
   stage: 'reveal', solo: firstReveal(round), playback: { p1: solo(), p2: solo() },
   defendDeadline: null, defender: firstReveal(round), defended: { p1: false, p2: false }, verdict: null, judgeError: null, crowdVotes: { p1: 0, p2: 0 },
@@ -121,8 +140,9 @@ export function restoreGame(raw: string | null): GameState {
       if (result.reveal.stage === 'judge') result.reveal.defended = {p1:true,p2:true}
     }
     for (const key of ['p1','p2'] as PlayerKey[]) {
-      const progress = result.reveal.playback[key]
-      if (!Number.isFinite(progress.startPosition)) {
+      const progress = {...solo(), ...result.reveal.playback[key]}
+      result.reveal.playback[key] = progress
+      if (!Number.isFinite(saved.reveal?.playback?.[key]?.startPosition)) {
         const estimated = Math.max(0,progress.position-(30-progress.remaining))
         result.reveal.playback[key] = {...progress,startPosition: estimated}
       }
@@ -201,15 +221,90 @@ export function vetoCategory(s: GameState, key: PlayerKey, random = Math.random(
   return { ...revised, prompt: next, promptSelected: true, usedPromptIds: blocked }
 }
 export const roundToken = (s: GameState) => `${s.gameId}:${s.round}`
-export function updatePlayback(s: GameState, key: PlayerKey, remaining: number, position: number): GameState {
-  if (s.reveal.stage !== 'reveal' || s.reveal.solo !== key || s.roundWinner !== null || !Number.isFinite(remaining) || !Number.isFinite(position)) return s
-  const previous = s.reveal.playback[key]
-  const next = { remaining: Math.max(0, Math.min(previous.remaining, remaining)), position: Math.max(0, position), startPosition: previous.remaining === 30 && remaining === 30 ? Math.max(0, position) : previous.startPosition, skipped: false }
-  return { ...s, reveal: { ...s.reveal, playback: { ...s.reveal.playback, [key]: next } } }
+const videoPattern = /^[A-Za-z0-9_-]{11}$/
+const permanentReasons = new Set<PlaybackFailureReason>(['restricted','not-found','invalid'])
+export const canRetryPlayback = (failure: PlaybackFailure | null) => !failure || !permanentReasons.has(failure.reason)
+export function playbackPick(s: GameState, key: PlayerKey): SongPick | null {
+  const pick = s.picks[key]
+  const progress = s.reveal.playback[key]
+  if (!pick) return null
+  return progress.videoId ? { ...pick, videoId: progress.videoId, thumbnail: progress.thumbnail ?? '',
+    embeddability: progress.embeddability, durationSeconds: progress.durationSeconds } : pick
 }
-export function advanceReveal(s: GameState, key: PlayerKey, skipped = false, now = Date.now()): GameState {
-  if (s.phase !== 'reveal' || s.roundWinner !== null || s.reveal.stage !== 'reveal' || s.reveal.solo !== key) return s
-  if (!skipped && s.reveal.playback[key].remaining > 0.01) return s
+function activePreview(s: GameState, key: PlayerKey, attempt?: number): boolean {
+  return s.phase === 'reveal' && s.reveal.stage === 'reveal' && s.reveal.solo === key && s.roundWinner === null &&
+    (attempt === undefined || s.reveal.playback[key].attempt === attempt)
+}
+function editPlayback(s: GameState, key: PlayerKey, progress: SoloProgress): GameState {
+  return {...s, reveal:{...s.reveal, playback:{...s.reveal.playback,[key]:progress}}}
+}
+export function updatePlayback(s: GameState, key: PlayerKey, remaining: number, position: number, attempt?: number): GameState {
+  if (!activePreview(s,key,attempt) || !Number.isFinite(remaining) || !Number.isFinite(position)) return s
+  const previous = s.reveal.playback[key]
+  if (previous.mode!=='embed'||previous.failure) return s
+  const next = {...previous, remaining: Math.max(0, Math.min(previous.remaining, remaining)), position: Math.max(0, position), startPosition: previous.remaining === 30 && remaining === 30 ? Math.max(0, position) : previous.startPosition, skipped: false }
+  return editPlayback(s,key,next)
+}
+export function markPlaybackFailure(s: GameState, key: PlayerKey, attempt: number, reason: PlaybackFailureReason, code?: number): GameState {
+  if (!activePreview(s,key,attempt)) return s
+  const previous = s.reveal.playback[key]
+  if(previous.failure||previous.mode!=='embed') return s
+  const id=playbackPick(s,key)?.videoId
+  const failedVideoIds=id&&videoPattern.test(id)?[...new Set([...previous.failedVideoIds,id])]:previous.failedVideoIds
+  return editPlayback(s,key,{...previous, failure:{reason,...(code!==undefined?{code}:{})},failedVideoIds})
+}
+export function retryPlayback(s: GameState,key:PlayerKey, attempt:number):GameState {
+  if(!activePreview(s,key,attempt))return s
+  const previous=s.reveal.playback[key]
+  if(!previous.failure||!canRetryPlayback(previous.failure)||previous.mode!=='embed')return s
+  return editPlayback(s,key,{...previous,failure:null,attempt:previous.attempt+1})
+}
+export function replacePlaybackVersion(s:GameState,key:PlayerKey,attempt:number,candidate:SongPick):GameState{
+  if(!activePreview(s,key,attempt)||!videoPattern.test(candidate.videoId))return s
+  const previous=s.reveal.playback[key]
+  const lockedPick=s.picks[key]
+  if(!lockedPick||!lockedPick.title.trim()||['(no pick)','no pick'].includes(lockedPick.title.trim().toLowerCase()))return s
+  const existing=playbackPick(s,key)?.videoId
+  if(candidate.videoId===existing||previous.failedVideoIds.includes(candidate.videoId)) return s
+  // An explicitly chosen alternate upload is playback-only. Never mutate the
+  // locked song, its year, player identity, or the AI judgment already requested.
+  return editPlayback(s,key,{...solo(),videoId:candidate.videoId,thumbnail:candidate.thumbnail,
+    embeddability:candidate.embeddability,durationSeconds:candidate.durationSeconds,
+    failedVideoIds:previous.failedVideoIds,attempt:previous.attempt+1})
+}
+export function chooseExternalPlayback(s:GameState,key:PlayerKey,attempt:number):GameState{
+  if(!activePreview(s,key,attempt))return s
+  const prev=s.reveal.playback[key]
+  if(prev.mode==='external')return s
+  return editPlayback(s,key,{...prev,mode:'external',attempt:prev.attempt+1,manualDeadline:null,manualConfirmed:false})
+}
+export function returnToEmbed(s:GameState,key:PlayerKey,attempt:number):GameState{
+  if(!activePreview(s,key,attempt))return s
+  const prev=s.reveal.playback[key]
+  if(prev.mode!=='external')return s
+  return editPlayback(s,key,{...prev,mode:'embed',attempt:prev.attempt+1,manualDeadline:null,manualConfirmed:false})
+}
+export function startManualTimer(s:GameState,key:PlayerKey,attempt:number,now=Date.now()):GameState{
+  if(!activePreview(s,key,attempt))return s
+  const prev=s.reveal.playback[key]
+  if(prev.mode!=='external'||prev.manualConfirmed||prev.manualDeadline!==null)return s
+  // This is a host-controlled wall clock, not evidence of actual media playback.
+  return editPlayback(s,key,{...prev,manualDeadline:now+Math.ceil(prev.remaining*1000)})
+}
+export function resetManualTimer(s:GameState,key:PlayerKey,attempt:number):GameState{
+  if(!activePreview(s,key,attempt))return s
+  const prev=s.reveal.playback[key]
+  return prev.mode==='external'&&!prev.manualConfirmed?editPlayback(s,key,{...prev,manualDeadline:null}):s
+}
+export function confirmExternalPlayback(s:GameState,key:PlayerKey,attempt:number,now=Date.now()):GameState{
+  if(!activePreview(s,key,attempt))return s
+  const prev=s.reveal.playback[key]
+  if(prev.mode!=='external'||prev.manualConfirmed||prev.manualDeadline===null||prev.manualDeadline>now)return s
+  return advanceReveal(editPlayback(s,key,{...prev,manualConfirmed:true}),key,false,now,attempt)
+}
+export function advanceReveal(s: GameState, key: PlayerKey, skipped = false, now = Date.now(), attempt?: number): GameState {
+  if (!activePreview(s,key,attempt)) return s
+  if (!skipped && !s.reveal.playback[key].manualConfirmed && s.reveal.playback[key].remaining > 0.01) return s
   const reveal = { ...s.reveal, playback: { ...s.reveal.playback, [key]: { ...s.reveal.playback[key], skipped } } }
   if (key === firstReveal(s.round)) reveal.solo = other(key)
   else {

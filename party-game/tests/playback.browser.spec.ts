@@ -5,7 +5,8 @@ const fixture = '/tests/fixtures/preview.html'
 type MockControls = {
   state: (next: number) => void
   seek: (position: number) => void
-  fail: () => void
+  fail: (code?: number) => void
+  destroyed: () => boolean
   position: () => number
 }
 type MockWindow = Window & { __mockPreview?: MockControls }
@@ -31,7 +32,8 @@ async function setup(page: Page, options: { duration?: number; delayedDuration?:
         ;(window as MockWindow).__mockPreview = {
           state: next => this.change(next),
           seek: position => this.seekTo(position),
-          fail: () => this.events.onError?.({ data: 100 }),
+          fail: (code = 100) => this.events.onError?.({ data: code }),
+          destroyed: () => this.destroyed,
           position: () => this.getCurrentTime(),
         }
         setTimeout(() => {
@@ -140,8 +142,8 @@ test('reload and retry restore verified time and media position', async ({ page 
 
   await play(page)
   await page.clock.runFor(3000)
-  await page.evaluate(() => (window as MockWindow).__mockPreview!.fail())
-  await expect(page.getByRole('status')).toContainText('unavailable')
+  await page.evaluate(() => (window as MockWindow).__mockPreview!.fail(5))
+  await expect(page.getByRole('status')).toContainText('could not play this video')
   const afterError = await remaining(page)
   await page.clock.runFor(4000)
   expect(await remaining(page)).toBe(afterError)
@@ -241,4 +243,82 @@ test('player ignoring start offset cannot earn listening time at 0:00', async ({
   await expect(page.getByTestId('done')).toHaveText('0')
   await page.clock.runFor(15000)
   await expect(page.getByRole('status')).toContainText('stalled')
+})
+
+const errorMatrix = [
+  { code: 2, reason: 'invalid', detail: 'request is invalid', retry: false },
+  { code: 5, reason: 'player', detail: 'could not play this video', retry: true },
+  { code: 100, reason: 'not-found', detail: 'unavailable on YouTube', retry: false },
+  { code: 101, reason: 'restricted', detail: 'owner does not permit embedded playback', retry: false },
+  { code: 150, reason: 'restricted', detail: 'owner does not permit embedded playback', retry: false },
+  { code: 153, reason: 'client-identity', detail: 'identify the embedded player', retry: true },
+]
+
+for (const { code, reason, detail, retry } of errorMatrix) {
+  test(`iframe error ${code} is classified as ${reason} and reported once`, async ({ page }) => {
+    await setup(page)
+    await play(page)
+    await page.clock.runFor(1000)
+    await page.evaluate(value => (window as MockWindow).__mockPreview!.fail(value), code)
+    await expect(page.getByRole('status')).toContainText(detail)
+    await expect(page.getByRole('status')).toContainText(`YouTube error ${code}`)
+    await expect(page.getByTestId('failures')).toHaveText('1')
+    await expect(page.getByTestId('last-failure')).toHaveText(`${reason}:${code}`)
+    expect(await page.evaluate(() => (window as MockWindow).__mockPreview!.destroyed())).toBe(true)
+    await expect(page.getByRole('link', { name: 'Open on YouTube' })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=testVideo01')
+    await expect(page.getByRole('button', { name: 'Retry preview' })).toHaveCount(retry ? 1 : 0)
+    const before = await remaining(page)
+    // Simulated stale callbacks must not report twice or resume time credit.
+    await page.evaluate(value => {
+      (window as MockWindow).__mockPreview!.fail(value)
+      ;(window as MockWindow).__mockPreview!.state(1)
+    }, code)
+    await page.clock.runFor(20000)
+    await expect(page.getByTestId('failures')).toHaveText('1')
+    await expect(page.getByTestId('done')).toHaveText('0')
+    expect(await remaining(page)).toBe(before)
+  })
+}
+
+test('unplayed blocked autoplay remains a user gesture prompt, never a failure', async ({ page }) => {
+  await setup(page)
+  await page.clock.runFor(31000)
+  await expect(page.getByRole('status')).toContainText('Autoplay is blocked')
+  await expect(page.getByTestId('failures')).toHaveText('0')
+  await expect(page.getByTestId('remaining')).toHaveText('30.000')
+  await play(page)
+  await mode(page, 2)
+  await page.clock.runFor(31000)
+  await expect(page.getByRole('status')).toContainText('Paused')
+  await expect(page.getByTestId('failures')).toHaveText('0')
+  await play(page)
+  await mode(page, 3)
+  await page.clock.runFor(5000)
+  await expect(page.getByRole('status')).toContainText('Buffering')
+  await expect(page.getByTestId('failures')).toHaveText('0')
+  await page.clock.runFor(15000)
+  await expect(page.getByRole('status')).toContainText('stalled')
+  await expect(page.getByTestId('last-failure')).toHaveText('stalled:none')
+  await expect(page.getByTestId('failures')).toHaveText('1')
+})
+
+test('blocked player API request reports network failure, separate from iframe owner restrictions', async ({ page }) => {
+  // All external requests including the player loader are aborted locally.
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:4173\/|localhost:4173\/)/, route => route.abort())
+  await page.goto(fixture)
+  await expect(page.getByRole('status')).toContainText('player API could not load')
+  await expect(page.getByTestId('last-failure')).toHaveText('network:none')
+  await expect(page.getByTestId('failures')).toHaveText('1')
+  await page.getByRole('button', { name: 'Retry preview' }).click()
+  await expect(page.getByTestId('failures')).toHaveText('2')
+  await expect(page.getByTestId('remaining')).toHaveText('30.000')
+})
+
+test('invalid local ID does not create a player or invent an iframe error code', async ({ page }) => {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:4173\/|localhost:4173\/)/, route => route.abort())
+  await page.goto(fixture + '?videoId=bad')
+  await expect(page.getByRole('status')).toContainText('request is invalid')
+  await expect(page.getByTestId('last-failure')).toHaveText('invalid:none')
+  await expect(page.getByTestId('failures')).toHaveText('1')
+  await expect(page.getByRole('link', { name: 'Open on YouTube' })).toHaveCount(0)
 })

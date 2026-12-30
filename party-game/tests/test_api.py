@@ -45,10 +45,15 @@ class ApiTests(unittest.TestCase):
         }]
         self.patch_ai = patch.object(api, "openai_client", self.ai)
         self.patch_yt = patch.object(api, "yt", self.search)
+        # Always prevent official YouTube metadata requests in this existing
+        # API suite, even when a developer happens to have a configured key.
+        self.patch_screening = patch.object(api, "youtube_screening", api.YouTubeScreening(None))
         self.patch_ai.start()
         self.patch_yt.start()
+        self.patch_screening.start()
         self.addCleanup(self.patch_ai.stop)
         self.addCleanup(self.patch_yt.stop)
+        self.addCleanup(self.patch_screening.stop)
         for history in api._budgets.values():
             history.clear()
         self.payload = {"promptText": "A category", "song1": "Pick A", "song2": "Pick B"}
@@ -57,11 +62,12 @@ class ApiTests(unittest.TestCase):
         health = self.client.get("/api/health")
         self.assertEqual(health.status_code, 200)
         self.assertTrue(health.json["judge"])
+        self.assertFalse(health.json["youtubeScreening"])
         result = self.client.get("/api/search", query_string={"q": "synthetic title"})
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json, [{
             "videoId": "testVideo01", "title": "Synthetic Title", "artist": "Synthetic Artist",
-            "thumbnail": "https://i.ytimg.com/vi/testVideo01/default.jpg", "year": 2001,
+            "thumbnail": "https://i.ytimg.com/vi/testVideo01/default.jpg", "year": 2001, "embeddability": "unknown",
         }])
         self.assertEqual(result.headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(result.headers["Cache-Control"], "no-store")
@@ -74,7 +80,7 @@ class ApiTests(unittest.TestCase):
         ]
         result = self.client.get("/api/search?q=synthetic")
         self.assertEqual(result.json, [{
-            "videoId": "validTest01", "title": "Clean", "artist": "", "thumbnail": "", "year": None,
+            "videoId": "validTest01", "title": "Clean", "artist": "", "thumbnail": "", "year": None, "embeddability": "unknown",
         }])
 
     def test_empty_or_oversized_search_never_calls_upstream(self):

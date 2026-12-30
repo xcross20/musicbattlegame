@@ -31,3 +31,38 @@ export function creditPlaybackSeconds(
   if (mediaWallSeconds > wallSeconds + 0.2) return 0
   return Math.min(wallSeconds, mediaWallSeconds)
 }
+
+/** Distinct IFrame API errors and locally observed delivery failures. */
+export type PreviewFailureReason =
+  'restricted' | 'not-found' | 'client-identity' | 'invalid' | 'player' | 'network' | 'stalled'
+
+export interface PreviewFailure {
+  reason: PreviewFailureReason
+  code?: number
+}
+
+export function classifyIframeFailure(rawCode: unknown): PreviewFailure {
+  const code = typeof rawCode === 'number' && Number.isFinite(rawCode) ? rawCode : undefined
+  switch (code) {
+    case 2: return { reason: 'invalid', code }
+    case 5: return { reason: 'player', code }
+    case 100: return { reason: 'not-found', code }
+    case 101:
+    case 150: return { reason: 'restricted', code }
+    case 153: return { reason: 'client-identity', code }
+    default: return { reason: 'player', code }
+  }
+}
+
+export function describePreviewFailure(reason: PreviewFailureReason, code?: number): string {
+  const messages: Record<PreviewFailureReason, string> = {
+    restricted: 'The video owner does not permit embedded playback. Choose another available version, or open the original on YouTube.',
+    'not-found': 'This video is unavailable on YouTube (it may be private, deleted, or not found). Choose another version.',
+    'client-identity': 'YouTube could not identify the embedded player or its referring site. Refresh and retry, or open the original on YouTube.',
+    invalid: 'The video ID or player request is invalid. Choose another valid version.',
+    player: 'The embedded YouTube player could not play this video. Retry or choose another version.',
+    network: 'The YouTube player API could not load. Check your connection or browser restrictions, then retry.',
+    stalled: 'Playback has stalled. Retry or choose another version.',
+  }
+  return `${messages[reason]}${code === undefined ? '' : ` (YouTube error ${code})`}`
+}

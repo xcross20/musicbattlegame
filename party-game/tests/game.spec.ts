@@ -165,7 +165,7 @@ test('two synthetic 30-second reveals resume actual listening and compare only a
   for (const title of ['Synthetic A','Synthetic B']) {
     await page.getByRole('button', {name:/start my 30s/i}).click()
     await page.getByRole('textbox',{name:'Search a song'}).fill(title)
-    await page.clock.runFor(400)
+    await page.clock.runFor(500)
     await page.getByRole('button',{name:new RegExp(title+' Synthetic artist')}).click()
     await page.getByRole('button',{name:/Lock In/}).click()
   }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { creditPlaybackSeconds, PREVIEW_START_SECONDS, previewStartForDuration } from '../lib/playback'
-import type { PlaybackSample } from '../lib/playback'
+import { classifyIframeFailure, creditPlaybackSeconds, describePreviewFailure, PREVIEW_START_SECONDS, previewStartForDuration } from '../lib/playback'
+import type { PlaybackSample, PreviewFailure, PreviewFailureReason } from '../lib/playback'
+export type { PreviewFailureReason } from '../lib/playback'
 
 type Player = {
   destroy(): void
@@ -67,11 +68,13 @@ type Props = {
   position?: number
   onProgress: (seconds: number, position: number) => void
   onDone: () => void
+  /** A delivery failure, not an ordinary playback pause, autoplay prompt or early end. */
+  onFailure?: (reason: PreviewFailureReason, code?: number) => void
   /** Explicit opt-out for unavailable, too-short or persistently stalled videos. */
   onSkip?: () => void
 }
 type PlaybackStatus = 'loading' | 'ready' | 'playing' | 'paused' | 'buffering' |
-  'blocked' | 'unavailable' | 'stalled' | 'ended' | 'short' | 'seeking'
+  'blocked' | 'failed' | 'ended' | 'short' | 'seeking'
 
 const statusText: Record<PlaybackStatus, string> = {
   loading: 'Loading preview…',
@@ -81,23 +84,23 @@ const statusText: Record<PlaybackStatus, string> = {
   buffering: 'Buffering. The timer is stopped.',
   seeking: 'Waiting for the requested preview start position. The timer is stopped.',
   blocked: 'Autoplay is blocked. Tap Play / resume to begin.',
-  unavailable: 'This video is unavailable for embedded playback.',
-  stalled: 'Playback has stalled. Retry or continue without the full preview.',
+  failed: 'Playback could not continue.',
   ended: 'The video ended before the full preview was heard.',
   short: 'This saved preview position is beyond the end of the video. Replay from the beginning or continue without the full preview.',
 }
 
-export default function PreviewPlayer({ videoId, seconds, position, onProgress, onDone, onSkip }: Props) {
+export default function PreviewPlayer({ videoId, seconds, position, onProgress, onDone, onFailure, onSkip }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const player = useRef<Player | null>(null)
-  const callbacks = useRef({ onProgress, onDone })
-  callbacks.current = { onProgress, onDone }
+  const callbacks = useRef({ onProgress, onDone, onFailure })
+  callbacks.current = { onProgress, onDone, onFailure }
   const resume = useRef({ seconds, position })
   resume.current = { seconds, position }
   const [status, setStatus] = useState<PlaybackStatus>('loading')
+  const [failure, setFailure] = useState<PreviewFailure | null>(null)
   const [attempt, setAttempt] = useState(0)
   const restartingFromBeginning = useRef(false)
-  const resetBaseline = useRef<() => void>(() => {})
+  const playAction = useRef<() => void>(() => {})
 
   useEffect(() => {
     let disposed = false
@@ -114,15 +117,50 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
     let offsetResolved = fromBeginning || remaining !== 30 || startPosition !== PREVIEW_START_SECONDS
     let finished = false
     let halted = false
+    let ready = false
+    let waitingForGesture = false
+    let playRequested = false
+    let interval: number | undefined
+    const container = host.current
     let lastMovement = performance.now()
     const report = (next: PlaybackStatus) => { if (!disposed && !finished) setStatus(next) }
     const reset = () => { baseline = null; lastMovement = performance.now() }
-    resetBaseline.current = reset
-    const halt = (next: PlaybackStatus) => {
+    const teardownPlayer = () => {
+      const current = instance
+      instance = null
+      if (player.current === current) player.current = null
+      try { current?.pauseVideo() } catch { /* failed iframe may be unavailable */ }
+      try { current?.destroy() } catch { /* construction may not have completed */ }
+      container?.replaceChildren()
+    }
+    const halt = (next: 'ended' | 'short') => {
+      if (disposed || finished || halted) return
       halted = true
       baseline = null
+      if (interval !== undefined) window.clearInterval(interval)
       try { instance?.pauseVideo() } catch { /* failed iframe may be unavailable */ }
       report(next)
+    }
+    const failAttempt = (problem: PreviewFailure) => {
+      // Set the guard before destroying: YouTube can synchronously emit stale
+      // events during teardown, and parent recovery may immediately remount.
+      if (disposed || finished || halted) return
+      halted = true
+      baseline = null
+      if (interval !== undefined) window.clearInterval(interval)
+      teardownPlayer()
+      setFailure(problem)
+      report('failed')
+      callbacks.current.onFailure?.(problem.reason, problem.code)
+    }
+    const stalled = () => failAttempt({ reason: 'stalled' })
+    playAction.current = () => {
+      if (disposed || finished || halted || !instance) return
+      waitingForGesture = false
+      playRequested = true
+      reset()
+      report('ready')
+      try { instance.playVideo() } catch { failAttempt({ reason: 'player' }) }
     }
 
     const duration = (): number | undefined => {
@@ -192,84 +230,101 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
     }
 
     const node = document.createElement('div')
-    host.current?.replaceChildren(node)
+    container?.replaceChildren(node)
+    setFailure(null)
     report('loading')
     if (remaining <= 0) {
       // A remount immediately after persisting zero must complete the transition,
       // but never construct or play another iframe.
       const timeout = window.setTimeout(done, 0)
-      return () => { disposed = true; window.clearTimeout(timeout); node.remove() }
+      return () => { disposed = true; playAction.current = () => {}; window.clearTimeout(timeout); node.remove() }
     }
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
-      halt('unavailable')
-      return () => { disposed = true; node.remove() }
+      // Deferring a synchronous invalid-ID result also prevents a duplicate
+      // callback during React StrictMode's setup/cleanup effect probe.
+      const timeout = window.setTimeout(() => failAttempt({ reason: 'invalid' }), 0)
+      return () => { disposed = true; playAction.current = () => {}; window.clearTimeout(timeout); node.remove() }
     }
 
     load().then(api => {
-      if (disposed) return
-      instance = new api.Player(node, {
-        videoId,
-        width: '100%',
-        height: '100%',
-        playerVars: {
-          autoplay: 1, playsinline: 1, rel: 0,
-          start: Math.floor(startPosition), origin: window.location.origin,
-        },
-        events: {
-          onReady: () => {
-            if (disposed || finished || halted) return
-            reset()
-            const resolved = resolveOffset()
-            if (resolved && isTooShort()) { halt('short'); return }
-            report(resolved ? 'ready' : 'seeking')
-            if (instance) {
-              try { instance.seekTo(startPosition, true) } catch { /* start param provides fallback */ }
-            }
+      if (disposed || halted) return
+      try {
+        instance = new api.Player(node, {
+          videoId,
+          width: '100%',
+          height: '100%',
+          playerVars: {
+            autoplay: 1, playsinline: 1, rel: 0,
+            start: Math.floor(startPosition), origin: window.location.origin,
           },
-          onAutoplayBlocked: () => { if (!halted && !finished && !disposed) { baseline = null; report('blocked') } },
-          onError: () => {
-            if (!halted && !finished && !disposed) {
+          events: {
+            onReady: () => {
+              if (disposed || finished || halted) return
+              ready = true
+              reset()
               const resolved = resolveOffset()
-              halt(resolved && isTooShort() ? 'short' : 'unavailable')
-            }
-          },
-          onStateChange: (e: { data: number }) => {
-            if (disposed || finished || halted) return
-            if (e.data === 1) {
-              reset()
-              try {
-                const current = sample()
-                if (current) record(current)
-                report(current ? 'playing' : 'seeking')
-              } catch { report('seeking') }
-            } else if (e.data === 0) {
-              // Capture the final media interval instead of losing the fraction
-              // between the last poll and the actual end-of-video event.
-              const before = startPosition
-              try { const current = sample(); if (current && baseline) record(current) } catch { /* no unverifiable credit */ }
-              if (startPosition !== before && !finished) {
-                // Some short embeds immediately end at an out-of-range default
-                // seek before returning duration. The earlier valid offset is
-                // now known; give playback another chance automatically.
+              if (resolved && isTooShort()) { halt('short'); return }
+              report(resolved ? 'ready' : 'seeking')
+              if (instance) {
+                try { instance.seekTo(startPosition, true) } catch { /* start param provides fallback */ }
+              }
+            },
+            onAutoplayBlocked: () => {
+              if (!halted && !finished && !disposed) {
+                waitingForGesture = true
+                baseline = null
+                report('blocked')
+              }
+            },
+            onError: (event?: { data?: number }) => failAttempt(classifyIframeFailure(event?.data)),
+            onStateChange: (e: { data: number }) => {
+              if (disposed || finished || halted) return
+              if (e.data === 1) {
+                waitingForGesture = false
                 reset()
-                report('ready')
-                try { instance?.playVideo() } catch { halt('unavailable') }
-              } else if (!finished) halt(isTooShort() ? 'short' : 'ended')
-            } else {
-              reset()
-              if (e.data === 3) report('buffering')
-              else if (e.data === 2) report('paused')
-            }
+                try {
+                  const current = sample()
+                  if (current) record(current)
+                  report(current ? 'playing' : 'seeking')
+                } catch { report('seeking') }
+              } else if (e.data === 0) {
+                // Capture the final media interval instead of losing the fraction
+                // between the last poll and the actual end-of-video event.
+                const before = startPosition
+                try { const current = sample(); if (current && baseline) record(current) } catch { /* no unverifiable credit */ }
+                // YouTube's end callback and monotonic clock can differ by a
+                // few milliseconds. Treat only a sub-frame (10ms) remainder
+                // at a genuine end event as completed, never a substantive gap.
+                if (!finished && remaining <= 0.01 && reachedStart) {
+                  remaining = 0
+                  callbacks.current.onProgress(0, baseline?.position ?? startPosition)
+                  done()
+                }
+                if (startPosition !== before && !finished) {
+                  // Some short embeds immediately end at an out-of-range default
+                  // seek before returning duration. The earlier valid offset is
+                  // now known; give playback another chance automatically.
+                  reset()
+                  report('ready')
+                  try { instance?.playVideo() } catch { failAttempt({ reason: 'player' }) }
+                } else if (!finished) halt(isTooShort() ? 'short' : 'ended')
+              } else {
+                reset()
+                if (e.data === 3) report('buffering')
+                else if (e.data === 2) report('paused')
+              }
+            },
           },
-        },
-      })
-      player.current = instance
-    }).catch(() => halt('unavailable'))
+        })
+        if (halted || disposed) teardownPlayer()
+        else player.current = instance
+      } catch { failAttempt({ reason: 'player' }) }
+    }, () => failAttempt({ reason: 'network' }))
 
-    const interval = window.setInterval(() => {
+    interval = window.setInterval(() => {
       if (disposed || finished || halted) return
       if (!instance) {
-        if (performance.now() - lastMovement > 18000) halt('stalled')
+        if (performance.now() - lastMovement > 18000) stalled()
         return
       }
       try {
@@ -279,32 +334,37 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
         const wallTime = performance.now()
         if (state !== 1) {
           baseline = null
-          if (state === 3 && wallTime - lastMovement > 18000) halt('stalled')
-          // An unstarted player without an autoplay event can still be blocked.
-          else if ((state === -1 || state === 5) && wallTime - lastMovement > 18000) halt('stalled')
+          if (state === 3 && wallTime - lastMovement > 18000 && !waitingForGesture) stalled()
+          // A ready player waiting for a user gesture is ordinary autoplay
+          // behavior, not a delivery failure just because the user takes time.
+          else if ((state === -1 || state === 5) && wallTime - lastMovement > 18000 && !waitingForGesture) {
+            if (ready && !playRequested) {
+              waitingForGesture = true
+              report('blocked')
+            } else stalled()
+          }
           return
         }
         const current = sample()
         if (!current) {
           baseline = null
           report('seeking')
-          if (wallTime - lastMovement > 18000) halt('stalled')
+          if (wallTime - lastMovement > 18000) stalled()
           return
         }
         record(current)
         if (!finished) report('playing')
-        if (wallTime - lastMovement > 18000) halt('stalled')
+        if (wallTime - lastMovement > 18000) stalled()
       } catch {
-        if (performance.now() - lastMovement > 18000) halt('stalled')
+        if (performance.now() - lastMovement > 18000) stalled()
       }
     }, 200)
 
     return () => {
       disposed = true
-      resetBaseline.current = () => {}
-      window.clearInterval(interval)
-      if (player.current === instance) player.current = null
-      try { instance?.destroy() } catch { /* failed embeds may not be initialized */ }
+      playAction.current = () => {}
+      if (interval !== undefined) window.clearInterval(interval)
+      teardownPlayer()
       node.remove()
     }
   }, [videoId, attempt])
@@ -317,26 +377,34 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
       resume.current.position = 0
     }
     restartingFromBeginning.current = fromBeginning
+    setFailure(null)
     setStatus('loading')
     setAttempt(a => a + 1)
   }
   const replay = status === 'ended' || status === 'short'
-  const failed = status === 'unavailable' || status === 'stalled' || replay
+  const failed = status === 'failed' || replay
+  const canRetry = replay || (failure && ['player', 'client-identity', 'network', 'stalled'].includes(failure.reason))
+  const validVideoId = /^[A-Za-z0-9_-]{11}$/.test(videoId)
 
   return (
     <>
       <div ref={host} className="w-full max-w-xl mx-auto aspect-video rounded-xl overflow-hidden bg-black" />
-      <p className="text-sm text-white/80 mt-2" role="status" aria-live="polite">{statusText[status]}</p>
+      <p className="text-sm text-white/80 mt-2" role="status" aria-live="polite">{failure && status === 'failed' ? describePreviewFailure(failure.reason, failure.code) : statusText[status]}</p>
       <div className="flex flex-wrap gap-2 justify-center mt-3">
         {!failed && (
           <button type="button" className="glass-btn rounded-lg border border-white/20 px-4 py-2 text-sm"
-            onClick={() => { resetBaseline.current(); try { player.current?.playVideo() } catch { setStatus('unavailable') } }}
+            onClick={() => playAction.current()}
           >Play / resume</button>
         )}
-        {failed && (
+        {failed && canRetry && (
           <button type="button" className="glass-btn rounded-lg border border-white/20 px-4 py-2 text-sm"
             onClick={() => retry(replay)}
           >{replay ? 'Replay from start' : 'Retry preview'}</button>
+        )}
+        {status === 'failed' && validVideoId && (
+          <a className="glass-btn rounded-lg border border-white/20 px-4 py-2 text-sm"
+            href={`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`}
+            target="_blank" rel="noopener noreferrer">Open on YouTube</a>
         )}
         {failed && onSkip && (
           <button type="button" className="glass-btn rounded-lg border border-amber-400/40 text-amber-200 px-4 py-2 text-sm"

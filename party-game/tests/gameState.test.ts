@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { freshGame, makeGame, choosePrompt, lockCategory, startTurn, changeDraft, consumeLifeline, lockPick, beginReveal, swapLockedPick, vetoCategory, navigate, updatePlayback, advanceReveal, beginDefense, closeDefense, recordAward, nextRound, roundToken, restoreGame } from '../src/gameState.ts'
+import { freshGame, makeGame, choosePrompt, lockCategory, startTurn, changeDraft, consumeLifeline, lockPick, beginReveal, swapLockedPick, vetoCategory, navigate, updatePlayback, advanceReveal, beginDefense, closeDefense, recordAward, nextRound, roundToken, restoreGame, playbackPick, markPlaybackFailure, retryPlayback, replacePlaybackVersion, chooseExternalPlayback, startManualTimer, resetManualTimer, confirmExternalPlayback } from '../src/gameState.ts'
 import { categoryLibrary } from '../src/lib/categoryLibrary.ts'
 import type { GameState } from '../src/gameState.ts'
 const config = { player1Name: 'A', player2Name: 'B', judgeMode: 'human' as const, targetPoints: 3, defenseEnabled: true }
@@ -143,4 +143,43 @@ test('veto excludes old prompt; category and match lifeline limits are distinct'
   assert.equal(s.lifelines.phoneFriend.p1,false)
   assert.equal(s.lifelines.judgesClue.p1,false)
   assert.equal(s.lifelines.categoryVeto.p1,false)
+})
+
+test('playback failure and alternate upload preserve canonical selection and reject stale callbacks',()=>{
+  let s=picks()
+  s={...s,picks:{...s.picks,p1:{title:'Original song',artist:'Artist',videoId:'blockVideo1',thumbnail:'',year:1998}}}
+  const canonical=s.picks.p1
+  s=markPlaybackFailure(s,'p1',0,'restricted',150)
+  s=restoreGame(JSON.stringify(s))
+  assert.equal(s.reveal.playback.p1.failure?.code,150)
+  assert.equal(retryPlayback(s,'p1',0),s)
+  assert.equal(updatePlayback(s,'p1',0,120,0),s)
+  s=replacePlaybackVersion(s,'p1',0,{title:'An alternate upload',artist:'Artist',videoId:'altVideo001',thumbnail:'',embeddability:'eligible'})
+  assert.deepEqual(s.picks.p1,canonical)
+  assert.equal(playbackPick(s,'p1')?.videoId,'altVideo001')
+  assert.equal(playbackPick(s,'p1')?.title,'Original song')
+  assert.equal(s.reveal.playback.p1.remaining,30)
+  assert.equal(markPlaybackFailure(s,'p1',0,'restricted',150),s)
+  assert.equal(updatePlayback(s,'p1',0,120,0),s)
+  s=updatePlayback(s,'p1',20,100,1)
+  assert.equal(s.reveal.playback.p1.remaining,20)
+})
+test('external fallback is explicitly host timed, persists deadline, and cannot fake verified media time',()=>{
+  let s=picks()
+  s=chooseExternalPlayback(s,'p1',0)
+  s=startManualTimer(s,'p1',1,1000)
+  assert.equal(s.reveal.playback.p1.manualDeadline,31000)
+  assert.equal(confirmExternalPlayback(s,'p1',1,30999),s)
+  assert.equal(updatePlayback(s,'p1',0,120,1),s)
+  s=restoreGame(JSON.stringify(s))
+  assert.equal(s.reveal.playback.p1.manualDeadline,31000)
+  s=resetManualTimer(s,'p1',1)
+  assert.equal(s.reveal.playback.p1.manualDeadline,null)
+  s=startManualTimer(s,'p1',1,2000)
+  s=confirmExternalPlayback(s,'p1',1,32000)
+  assert.equal(s.reveal.solo,'p2')
+  assert.equal(s.reveal.playback.p1.manualConfirmed,true)
+  assert.equal(s.reveal.playback.p1.remaining,30)
+  assert.equal(s.reveal.playback.p1.skipped,false)
+  assert.equal(confirmExternalPlayback(s,'p1',1,33000),s)
 })
