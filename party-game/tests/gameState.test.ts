@@ -280,3 +280,27 @@ test('old sessions migrate to category rotation and keep their existing round',(
   assert.equal(restored.gameId,s.gameId)
   assert.equal(restored.prompt.id,category.id)
 })
+
+
+test('saved verdict migration preserves issued scores and rejects invalid new scorecards without resetting a game',()=>{
+  let s=picks()
+  s=advanceReveal(s,s.reveal.solo,true)
+  s=advanceReveal(s,s.reveal.solo,true)
+  s=beginDefense(s,3000)
+  s=closeDefense(s,s.reveal.defender,s.reveal.defendDeadline,4000)
+  s=closeDefense(s,s.reveal.defender,s.reveal.defendDeadline,5000)
+  s=recordAward(s,'p1',roundToken(s))
+  assert.equal(s.phase,'winner')
+  const legacy={song1Score:90,song2Score:80,winner:'song1',reason:'Previously issued historical verdict'}
+  const raw={...s,judgeMode:'ai',reveal:{...s.reveal,verdict:legacy}}
+  const restored=restoreGame(JSON.stringify(raw))
+  assert.deepEqual(restored.reveal.verdict,legacy)
+  const damaged=restoreGame(JSON.stringify({...raw,reveal:{...raw.reveal,verdict:{...legacy,rubricVersion:'weighted-v3',profile:'era',weights:{}}}}))
+  assert.equal(damaged.reveal.verdict,null)
+  assert.match(damaged.reveal.judgeError!,/could not be verified/)
+  assert.equal(damaged.gameId,s.gameId)
+  assert.equal(damaged.phase,'winner')
+  assert.equal(damaged.roundWinner,s.roundWinner)
+  assert.equal(damaged.player1.points,s.player1.points)
+  assert.deepEqual(damaged.picks,s.picks)
+})
