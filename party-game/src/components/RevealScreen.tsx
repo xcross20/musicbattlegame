@@ -8,6 +8,7 @@ import AiJudgePanel from './AiJudgePanel'
 import GameNav from './GameNav'
 import { advanceReveal, beginDefense, closeDefense, firstReveal, updatePlayback, playbackPick, markPlaybackFailure, retryPlayback, replacePlaybackVersion, chooseExternalPlayback, returnToEmbed, startManualTimer, resetManualTimer, confirmExternalPlayback } from '../gameState'
 import type { GameState } from '../App'
+import { rememberRejectedUpload } from '../lib/api'
 import type { Phase, PlayerKey, RoundWinner, SongPick } from '../types'
 
 
@@ -83,7 +84,10 @@ export default function RevealScreen({
             {currentVideo?.videoId && !progress.failure && progress.mode==='embed' ? <>
               <PreviewPlayer key={`${solo}-${progress.attempt}-${currentVideo.videoId}`} videoId={currentVideo.videoId} seconds={progress.remaining} position={progress.position}
                 onProgress={(remaining,position)=>setState(s=>updatePlayback(s,solo,remaining,position,progress.attempt))}
-                onFailure={(reason,code)=>setState(s=>markPlaybackFailure(s,solo,progress.attempt,reason,code))}
+                onFailure={(reason,code)=>{
+                  if(['restricted','not-found','invalid'].includes(reason))rememberRejectedUpload(currentVideo.videoId)
+                  setState(s=>markPlaybackFailure(s,solo,progress.attempt,reason,code))
+                }}
                 onDone={()=>advance()} onSkip={()=>advance(true)} />
               {progress.videoId&&<p className="text-xs text-lime-200/80 mt-2">Alternate video for the same locked song.</p>}
               <div className="text-4xl font-black tabular-nums mt-4" aria-live="off">{Math.ceil(progress.remaining)}s</div>

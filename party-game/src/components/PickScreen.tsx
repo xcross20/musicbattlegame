@@ -3,7 +3,7 @@ import { motion } from 'framer-motion'
 import SceneBackground from './SceneBackground'
 import Countdown from './Countdown'
 import GameNav from './GameNav'
-import { normalizeSongQuery, rankSongResults, searchSongs, songEmbeddingLabel, type SongResult } from '../lib/api'
+import { normalizeSongQuery, rankSongResults, searchSongs, songEmbeddingLabel, songMatchLabel, type SongResult } from '../lib/api'
 import type { GameState } from '../App'
 import LifelineCard, { POWER_UPS, type PowerUp } from './LifelineCard'
 import { activePlayer, beginReveal, changeDraft, consumeLifeline, lockPick, startTurn as beginTurn, swapLockedPick } from '../gameState'
@@ -334,6 +334,7 @@ export default function PickScreen({
                               <span className={`pick-result-badge ${song.embeddability === 'eligible' ? 'pick-result-eligible' : ''}`}>
                                 {songEmbeddingLabel(song)}
                               </span>
+                              {songMatchLabel(song) && <span>{songMatchLabel(song)}</span>}
                               {song.durationSeconds !== undefined && <span>{Math.floor(song.durationSeconds / 60)}:{String(song.durationSeconds % 60).padStart(2, '0')}</span>}
                             </div>
                           </div>
@@ -353,7 +354,7 @@ export default function PickScreen({
                     <div className="pick-secret-title">{pickTitle}</div>
                     {pickArtist && <div className="pick-secret-artist">{pickArtist}</div>}
                     {hasPick && <div className="pick-secret-meta">
-                      {panel.selected ? `${songEmbeddingLabel(panel.selected)} · Actual playback may vary` : 'Manual pick · no video selected'}
+                      {panel.selected ? songEmbeddingLabel(panel.selected) : 'Manual pick · no video selected'}
                     </div>}
                   </div>
                   {hasPick && <span className="pick-secret-ready" aria-hidden="true">✓</span>}

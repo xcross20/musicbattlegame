@@ -1,14 +1,16 @@
 import { expect, test } from '@playwright/test'
 test('restricted preview recovers with an explicitly chosen version and host-timed fallback, preserving the locked round',async({page})=>{
   let judgeRequests=0
+  const searchExclusions:string[]=[]
   const state=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('song-battle-v2')!))
   await page.route('**/*',route=>{
     const u=new URL(route.request().url())
     // All media network requests are blocked. Search metadata and player are synthetic.
     if(u.origin!=='http://127.0.0.1:4173')return route.abort()
     if(u.pathname==='/api/search'){
+      searchExclusions.push(u.searchParams.get('exclude')??'')
       const q=u.searchParams.get('q')??''
-      const song1={videoId:'blockVideo1',title:'Synthetic song A',artist:'Synthetic artist',thumbnail:'',year:2000,embeddability:'unknown'}
+      const song1={videoId:'blockVideo1',title:'Synthetic song A',artist:'Synthetic artist',thumbnail:'',year:2000,embeddability:'eligible',matchQuality:'close'}
       const alt={...song1,videoId:'altVideo001',title:'Synthetic song A (alternate upload)',embeddability:'eligible'}
       const song2={videoId:'otherVideo1',title:'Synthetic song B',artist:'Synthetic artist',thumbnail:'',embeddability:'eligible'}
       return route.fulfill({json:u.searchParams.get('alternatives')==='1'?[song1,alt]:q.includes('A')?[song1]:[song2]})
@@ -72,10 +74,12 @@ test('restricted preview recovers with an explicitly chosen version and host-tim
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('error 150')
   expect(await page.evaluate(()=>sessionStorage.getItem('restricted-attempts'))).toBe('1')
+  expect(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('song-battle-rejected-uploads')||'[]').map((r:any)=>r.id))).toEqual(['blockVideo1'])
   const lockedBefore=(await state()).picks.p1
   await page.getByRole('button',{name:'Find another version'}).click()
   await expect(page.getByRole('button',{name:/Use this version: Synthetic song A \(alternate upload\)/})).toBeVisible()
   await expect(page.getByRole('button',{name:'Use this version: Synthetic song A',exact:true})).toHaveCount(0)
+  expect(searchExclusions.at(-1)?.split(',')).toContain('blockVideo1')
   await page.getByRole('button',{name:/Use this version: Synthetic song A \(alternate upload\)/}).click()
   await expect(page.getByRole('status')).toContainText('Autoplay is blocked')
   expect((await state()).picks.p1).toEqual(lockedBefore)
@@ -105,4 +109,14 @@ test('restricted preview recovers with an explicitly chosen version and host-tim
   await page.goBack()
   await expect(page.getByText('Round result final')).toBeVisible()
   expect((await state()).player1.points).toBe(1)
+  await page.getByRole('button',{name:/View result/}).click()
+  await page.getByRole('button',{name:/Next Round/}).click()
+  await page.locator('.board-tile').first().click()
+  await page.getByRole('button',{name:/Lock in/i}).click()
+  await page.getByRole('button',{name:/start my 30s/i}).click()
+  await page.getByRole('textbox',{name:'Search a song'}).fill('Synthetic song A')
+  await page.clock.runFor(600)
+  await expect(page.getByText(/No matching videos found/)).toBeVisible()
+  expect(searchExclusions.at(-1)?.split(',')).toContain('blockVideo1')
+  await expect(page.locator('.pick-search-result')).toHaveCount(0)
 })

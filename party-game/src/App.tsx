@@ -121,7 +121,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#0d0f19] text-white">
       <div className="relative z-30 flex items-center justify-between px-4 py-2 bg-[#0b101c] border-b border-white/10 text-[10px] tracking-widest uppercase">
-        <button className="brand-wordmark" type="button" aria-label="Song Battle home" onClick={() => onJump('home')}><span aria-hidden="true">♫</span> SONG BATTLE <small>V2.4</small></button>
+        <button className="brand-wordmark" type="button" aria-label="Song Battle home" onClick={() => onJump('home')}><span aria-hidden="true">♫</span> SONG BATTLE <small>V2.5</small></button>
         <button type="button" aria-pressed={effects} onClick={toggleEffects} className="text-lime-200 px-2 py-1 rounded border border-white/20">Effects {effects ? 'on' : 'off'}</button>
       </div>
       {storageFailed && <div role="alert" className="text-center text-xs bg-amber-900 text-white p-2">Session storage is unavailable. Keep this tab open to retain your match.</div>}

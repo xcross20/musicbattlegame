@@ -67,7 +67,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json, [{
             "videoId": "testVideo01", "title": "Synthetic Title", "artist": "Synthetic Artist",
-            "thumbnail": "https://i.ytimg.com/vi/testVideo01/default.jpg", "year": 2001, "embeddability": "unknown",
+            "thumbnail": "https://i.ytimg.com/vi/testVideo01/default.jpg", "year": 2001, "embeddability": "unknown", "matchQuality": "close",
         }])
         self.assertEqual(result.headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(result.headers["Cache-Control"], "no-store")
@@ -80,7 +80,7 @@ class ApiTests(unittest.TestCase):
         ]
         result = self.client.get("/api/search?q=synthetic")
         self.assertEqual(result.json, [{
-            "videoId": "validTest01", "title": "Clean", "artist": "", "thumbnail": "", "year": None, "embeddability": "unknown",
+            "videoId": "validTest01", "title": "Clean", "artist": "", "thumbnail": "", "year": None, "embeddability": "unknown", "matchQuality": "other",
         }])
 
     def test_empty_or_oversized_search_never_calls_upstream(self):
@@ -234,7 +234,8 @@ class ApiTests(unittest.TestCase):
             result = self.client.post("/api/ai-judge", json=self.payload)
             self.assertEqual(result.status_code, 429)
             self.assertEqual(result.headers["Retry-After"], "60")
-        self.search.search.assert_called_once()
+        self.assertEqual(self.search.search.call_count, 2)
+        self.assertEqual([call.kwargs["filter"] for call in self.search.search.call_args_list], ["songs", "videos"])
         self.ai.chat.completions.create.assert_called_once()
 
 
