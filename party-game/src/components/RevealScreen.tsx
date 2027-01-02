@@ -295,7 +295,7 @@ function SongCard({
               key={`${pick.videoId}-${embedKey}`}
               width="100%"
               height="100%"
-              src={`https://www.youtube.com/embed/${pick.videoId}?autoplay=1&rel=0&playsinline=1&start=${Math.floor(previewStart)}`}
+              src={`https://www.youtube.com/embed/${pick.videoId}?autoplay=0&rel=0&playsinline=1&start=${Math.floor(previewStart)}`}
               title={`${name} pick`}
               frameBorder="0"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
