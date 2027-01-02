@@ -82,7 +82,7 @@ type PlaybackStatus = 'loading' | 'ready' | 'playing' | 'paused' | 'buffering' |
 
 const statusText: Record<PlaybackStatus, string> = {
   loading: 'Loading preview…',
-  ready: 'Ready. Tap play if autoplay is blocked.',
+  ready: 'Ready — press Play to start your 30-second preview.',
   playing: 'Now playing — listening time counts.',
   paused: 'Paused. The timer is stopped.',
   buffering: 'Buffering. The timer is stopped.',
@@ -123,7 +123,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
     let finished = false
     let halted = false
     let ready = false
-    let waitingForGesture = false
+    let waitingForGesture = true
     let playRequested = false
     let interval: number | undefined
     const container = host.current
@@ -195,7 +195,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
         reachedStart = false
         reset()
         callbacks.current.onProgress(remaining, chosen)
-        try { instance.seekTo(chosen, true) } catch { /* timer remains stopped until the position is observed */ }
+        try { if (playRequested || instance.getPlayerState() === 1) instance.seekTo(chosen, true) } catch { /* timer remains stopped until the position is observed */ }
       }
       return true
     }
@@ -263,7 +263,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
           width: '100%',
           height: '100%',
           playerVars: {
-            autoplay: 1, playsinline: 1, rel: 0,
+            autoplay: 0, playsinline: 1, rel: 0,
             start: Math.floor(startPosition), origin: window.location.origin,
           },
           events: {
@@ -274,9 +274,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
               const resolved = resolveOffset()
               if (resolved && isTooShort()) { halt('short'); return }
               report(resolved ? 'ready' : 'seeking')
-              if (instance) {
-                try { instance.seekTo(startPosition, true) } catch { /* start param provides fallback */ }
-              }
+              // The start parameter cues the video without initiating playback.
             },
             onAutoplayBlocked: () => {
               if (!halted && !finished && !disposed) {
@@ -289,7 +287,9 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
             onStateChange: (e: { data: number }) => {
               if (disposed || finished || halted) return
               if (e.data === 1) {
+                playRequested = true
                 waitingForGesture = false
+                try { if (instance && instance.getCurrentTime() < startPosition - 2) instance.seekTo(startPosition, true) } catch { /* verify position in polling */ }
                 reset()
                 try {
                   const current = sample()
@@ -315,7 +315,8 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
                   // now known; give playback another chance automatically.
                   reset()
                   report('ready')
-                  try { instance?.playVideo() } catch { failAttempt({ reason: 'player' }) }
+                  waitingForGesture = true
+                  playRequested = false
                 } else if (!finished) halt(isTooShort() ? 'short' : 'ended')
               } else {
                 reset()
@@ -403,7 +404,7 @@ export default function PreviewPlayer({ videoId, seconds, position, onProgress, 
         {!failed && (
           <button type="button" className="glass-btn rounded-lg border border-white/20 px-4 py-2 text-sm"
             onClick={() => playAction.current()}
-          >Play / resume</button>
+          >{status === 'ready' ? '▶ Play song' : 'Play / resume'}</button>
         )}
         {failed && canRetry && (
           <button type="button" className="glass-btn rounded-lg border border-white/20 px-4 py-2 text-sm"
